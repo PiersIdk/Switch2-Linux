@@ -1,0 +1,120 @@
+"""The settings app against a real Bridge with Bluetooth faked.
+
+Run with: QT_QPA_PLATFORM=offscreen python -m pytest tests/test_gui.py
+"""
+
+import json
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from gui import backend as gui_backend
+from gui.window import MainWindow, PairDialog
+from ngc import client, config
+from test_first_run import NEW, FakeCtrl, running  # noqa: F401 (fixture)
+
+
+@pytest.fixture
+def app():
+    yield QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(app, monkeypatch):
+    # Never touch the real service from a test.
+    monkeypatch.setattr(gui_backend, "_systemctl", lambda *a, **k: (True, "enabled"))
+    monkeypatch.setattr(gui_backend, "service_logs", lambda *a: "")
+    backend = gui_backend.Backend()
+    w = MainWindow(backend)
+    w.show()
+    yield w
+    backend.close()
+    w.close()
+
+
+def _until(app, check, timeout=12.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if check():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _row(page, key):
+    return next(r for r in page.rows if r.key == key)
+
+
+def test_pair_change_and_remove(running, app, window, monkeypatch):
+    bridge, _thread, path = running
+    monkeypatch.setattr(FakeCtrl, "extended", True)
+    monkeypatch.setattr(bridge, "headset_mic_for", lambda mac: None)
+    assert window.key() == "empty" and window.add.isEnabled()
+
+    dialog = PairDialog(window.backend, window)
+    assert _until(app, lambda: dialog.found == NEW)
+    assert "connected" in dialog.title.text()
+    dialog.accept()
+    assert _until(app, lambda: not bridge.hub.pairing())
+
+    assert window.key() == NEW  # the new controller is shown
+    page = window.pages[NEW]
+    ctrl = bridge.workers[0].controller
+
+    row = _row(page, "stick_deadzone_left")
+    assert row.reset.isHidden()
+    row.slider.setValue(15)
+    assert _until(app, lambda: ctrl.stick_deadzones == (0.15, 0.0))
+    assert _until(app, lambda: not row.reset.isHidden())
+    assert row.spin.value() == 15
+    row.reset.click()
+    assert _until(app, lambda: ctrl.stick_deadzones == (0.0, 0.0) and row.spin.value() == 0)
+
+    mic = _row(page, "pro2_mic")
+    assert mic.isEnabled()
+    mic.box.click()
+    assert _until(app, lambda: bridge.config.setting("pro2_mic", NEW) is False)
+    assert bridge.config.pro2_mic is True  # only this controller's
+
+    gl = page.back_rows[0]
+    gl.combo.setCurrentIndex(gl.combo.findData("ZR"))
+    gl.combo.activated.emit(gl.combo.currentIndex())
+    assert _until(app, lambda: bridge.back_buttons.assignments == {"GL": "ZR"})
+    gl.press.click()
+    assert _until(app, lambda: bridge.back_buttons.capturing == "GL")
+    assert _until(app, lambda: "Press the button GL" in page.capture.text())
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    page._remove()
+    assert _until(app, lambda: window.key() == "empty")
+    assert not window.pages and not bridge.workers
+
+
+def test_service_stopped_edits_config(app, monkeypatch, tmp_path, request):
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr(config, "CONFIG_BACKUP", tmp_path / "config.json.bak")
+    monkeypatch.setattr(config, "detect_adapter", lambda: None)
+    monkeypatch.setattr(client.status, "STATE_PATH", tmp_path / "state.json")
+    config.CONFIG_PATH.write_text(json.dumps(
+        {"controllers": [{"mac": NEW, "player": 1, "name": "Joy-Con 2 (Right)"}]}))
+    window = request.getfixturevalue("window")
+    assert window.key() == NEW and not window.add.isEnabled()
+    assert _until(app, lambda: window.banner_button.isVisible())
+    page = window.pages[NEW]
+    assert [r.key for r in page.rows][:2] == ["stick_deadzone_right", "joycon_mouse"]
+    _row(page, "joycon_mouse_speed").spin.setValue(150)
+    assert _until(app, lambda: json.loads(config.CONFIG_PATH.read_text())["controllers"][0]
+                  .get("settings") == {"joycon_mouse_speed": 150})
+    window.list.setCurrentRow(1)  # All controllers
+    assert not window.shared.mic_row.isEnabled()
+    idle = _row(window.shared, "idle_sleep_s")
+    idle.combo.setCurrentIndex(0)
+    assert _until(app, lambda: json.loads(config.CONFIG_PATH.read_text())["idle_sleep_s"] == 0)

@@ -61,6 +61,7 @@ class BridgeState:
     # User settings (see settings.py) and the last settings request's outcome.
     settings: dict = field(default_factory=dict)
     settings_result: str = ""
+    settings_count: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)

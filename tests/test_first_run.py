@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ngc import __main__ as cli, bridge as B, config as C, protocol as P, status
+from ngc import __main__ as cli, bridge as B, client, config as C, protocol as P, settings, status
 
 HOST = "00:11:22:33:44:55"
 NEW = "AA:BB:CC:DD:EE:FF"
@@ -71,8 +71,10 @@ def running(monkeypatch, tmp_path):
     monkeypatch.setattr(status, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(status, "STATE_PATH", tmp_path / "state.json")
     for name in ("PAIR_REQUEST_PATH", "SETTINGS_REQUEST_PATH", "BACK_BUTTON_REQUEST_PATH",
-                 "JOYCON_REQUEST_PATH", "HEADSET_REQUEST_PATH"):
-        monkeypatch.setattr(B, name, tmp_path / name)
+                 "JOYCON_REQUEST_PATH", "HEADSET_REQUEST_PATH", "REMOVE_REQUEST_PATH"):
+        for module in (B, client, settings):
+            if hasattr(module, name):
+                monkeypatch.setattr(module, name, tmp_path / name)
     for name in ("prepare_bluez_global", "_force_le_scan_off", "_bluez_remove_device",
                  "run_emulator_reorder"):
         monkeypatch.setattr(B, name, lambda *a, **k: None)
@@ -119,3 +121,19 @@ def test_pairs_the_first_controller_through_the_service(running, capsys):
     assert saved["adapter_mac"] == HOST  # found after the bridge had started
     assert FakeCtrl.bonds == 1
     assert not bridge.hub.pairing()  # the window is closed again
+
+
+def test_settings_and_removal_through_the_service(running):
+    bridge, _thread, path = running
+    assert cli.main(["pair", "--timeout", "15"]) == 0
+    worker = bridge.workers[0]
+    ctrl = worker.controller
+    assert client.change_settings({"stick_deadzone_left": 10}, NEW) == (True, "Saved.")
+    assert ctrl.stick_deadzones == (0.10, 0.0)
+    ok, message = client.change_settings({"pro2_mic": False}, "11:11:11:11:11:11")
+    assert not ok and message.startswith("Not changed")
+    assert client.remove_controller(NEW) == (True, f"Removed {NEW}.")
+    assert not ctrl.is_connected and worker.controller is None
+    assert not bridge.workers and not bridge.hub.workers_by_mac
+    assert json.loads((path / "config.json").read_text())["controllers"] == []
+    assert client.remove_controller(NEW)[0] is False

@@ -278,6 +278,18 @@ alongside. Turn off `pro2_headphones` or `pro2_mic` (see
 Protocol details (report layout, Opus formats, how the headphone stream was
 sniffed from a console) are in [docs/headset-audio.md](docs/headset-audio.md).
 
+## Settings app
+
+A desktop app for pairing controllers and changing their settings, with a page
+for each controller. It needs PySide6 (`requirements-gui.txt`):
+
+```bash
+python -m gui
+```
+
+It works while the service is running and applies changes straight away. The
+older GTK window is still what the app menu entry opens for now.
+
 ## Configuration
 
 Change settings with `ngc settings`. While the service is running, changes

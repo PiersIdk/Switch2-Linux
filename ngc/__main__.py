@@ -18,7 +18,7 @@ import signal
 import sys
 import time
 
-from . import protocol as P
+from . import client
 from .config import Config
 
 
@@ -133,13 +133,10 @@ def _list(cfg: Config) -> int:
     return 0
 
 
-def _remove(cfg: Config, mac: str) -> int:
-    if not cfg.remove_controller(mac):
-        print(f"Controller {mac} is not in your saved list.")
-        return 1
-    cfg.save()
-    print(f"Removed {mac.upper()}. Restart the bridge to apply.")
-    return 0
+def _remove(mac: str) -> int:
+    ok, message = client.remove_controller(mac)
+    print(message)
+    return 0 if ok else 1
 
 
 def _swap(cfg: Config, player_a: int, player_b: int) -> int:
@@ -161,13 +158,12 @@ def _joycons(action: str | None) -> int:
     """Ask the running bridge to split or rejoin the Joy-Con pair. The bridge
     owns the links, so this just leaves a request it picks up within ~1.5 s
     (see Bridge._check_joycon_request)."""
-    from .bridge import JOYCON_REQUEST_PATH
 
     if action not in ("split", "join"):
         print("Usage: ngc joycons split|join")
         return 1
-    JOYCON_REQUEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-    JOYCON_REQUEST_PATH.write_text(action)
+    client.JOYCON_REQUEST_PATH.parent.mkdir(parents=True, exist_ok=True)
+    client.JOYCON_REQUEST_PATH.write_text(action)
     print(f"Requested Joy-Con {action}.")
     return 0
 
@@ -180,50 +176,10 @@ def _headset(cfg: Config, action: str | None) -> int:
     return 0
 
 
-_STATE_FRESH_S = 8.0
-
-
-def _bridge_running() -> bool:
-    """Whether a bridge is publishing state.json right now."""
-    state = _read_state_dict()
-    return bool(state) and time.time() - float(state.get("updated_at") or 0) < _STATE_FRESH_S
-
-
-def _read_state_dict() -> dict:
-    import json
-
-    from .status import STATE_PATH
-
-    try:
-        return json.loads(STATE_PATH.read_text())
-    except (OSError, ValueError):
-        return {}
-
-
-def _send_request(path, payload: str, timeout: float = 3.0) -> bool:
-    """Leave a request for the running bridge and wait until it takes it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(payload)
-    tmp.replace(path)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not path.exists():
-            return True
-        time.sleep(0.1)
-    try:
-        path.unlink()
-    except OSError:
-        pass
-    return False
-
-
 def _settings(cfg: Config, rest: list[str], mac: str | None = None) -> int:
     """Show or change settings, shared or (``mac``) one controller's own. With
     the bridge running the change goes through it (applied live); otherwise
     config.json is edited directly."""
-    import json
-
     from . import settings as S
 
     if mac is not None:
@@ -254,24 +210,9 @@ def _settings(cfg: Config, rest: list[str], mac: str | None = None) -> int:
         except ValueError as exc:
             print(f"Not changed: {exc}")
             return 1
-        if _bridge_running():
-            request = changes if mac is None else {"controller": mac, "changes": changes}
-            if not _send_request(S.SETTINGS_REQUEST_PATH, json.dumps(request)):
-                print("The controller service didn't respond; nothing changed.")
-                return 1
-            time.sleep(0.3)
-            result = _read_state_dict().get("settings_result") or "Saved."
-            print(result)
-            return 0 if result == "Saved." else 1
-        needs = [k for k in changes if S.SETTINGS[k].needs_pro2]
-        if needs:
-            print(f"Not changed: {needs[0]} can only be changed while the "
-                  "Pro Controller 2 is connected, and the controller service isn't running.")
-            return 1
-        cfg.change_settings(changes, mac)
-        cfg.save()
-        print("Saved. The controller service isn't running; it'll use these when it starts.")
-        return 0
+        ok, message = client.change_settings(changes, mac)
+        print(message)
+        return 0 if ok else 1
     print("Usage: ngc settings [show | get KEY | set KEY VALUE [KEY VALUE ...]] [--mac MAC]\n"
           "  VALUE can be `default`; --mac shows / changes one controller only")
     return 1
@@ -281,7 +222,6 @@ def _backbutton(cfg: Config, rest: list[str]) -> int:
     """Pro Controller 2 GL / GR: assign by pressing (`assign GL`), directly
     (`set GL A`), or clear (`clear [GL|GR]`); `show` lists assignments."""
     from .back_buttons import ASSIGNABLE, BACK_BUTTONS, CAPTURE_S
-    from .bridge import BACK_BUTTON_REQUEST_PATH
 
     usage = ("Usage: ngc backbutton show | assign GL|GR | set GL|GR BUTTON | clear [GL|GR]\n"
              f"  BUTTON is one of: {' '.join(ASSIGNABLE)}")
@@ -302,7 +242,7 @@ def _backbutton(cfg: Config, rest: list[str]) -> int:
         print(usage)
         return 1
     request = " ".join([action, *backs])
-    if not _bridge_running():
+    if not client.live_state():
         if action == "assign":
             print("The controller service isn't running. Start it, or use `set` instead.")
             return 1
@@ -316,7 +256,7 @@ def _backbutton(cfg: Config, rest: list[str]) -> int:
         cfg.save()
         print("Saved.")
         return 0
-    if not _send_request(BACK_BUTTON_REQUEST_PATH, request):
+    if not client.send_request(client.BACK_BUTTON_REQUEST_PATH, request):
         print("The controller service didn't respond; nothing changed.")
         return 1
     if action == "assign":
@@ -325,26 +265,25 @@ def _backbutton(cfg: Config, rest: list[str]) -> int:
         deadline = time.monotonic() + CAPTURE_S + 2.0
         time.sleep(0.3)
         while time.monotonic() < deadline:
-            if _read_state_dict().get("back_button_capture") != backs[0]:
+            if client.read_state().get("back_button_capture") != backs[0]:
                 break
             time.sleep(0.1)
     else:
         time.sleep(0.3)
-    print(_read_state_dict().get("back_button_result") or "Done.")
+    print(client.read_state().get("back_button_result") or "Done.")
     return 0
 
 
 def _pair_via_bridge(timeout: float) -> bool | None:
     """Pair through the running bridge, which owns config.json and would
     overwrite a controller saved behind its back. None if it isn't answering."""
-    from .bridge import PAIR_REQUEST_PATH
 
     def connected() -> dict:
-        return {c.get("mac"): c for c in _read_state_dict().get("controllers") or []
+        return {c.get("mac"): c for c in client.read_state().get("controllers") or []
                 if c.get("connected")}
 
     before = connected()
-    if not _send_request(PAIR_REQUEST_PATH, "start"):
+    if not client.send_request(client.PAIR_REQUEST_PATH, "start"):
         return None
     print("Hold Sync on the controller until its lights sweep...")
     deadline = time.monotonic() + timeout
@@ -357,27 +296,26 @@ def _pair_via_bridge(timeout: float) -> bool | None:
                     return True
             time.sleep(0.3)
         print("No controller connected in time.")
-        error = _read_state_dict().get("hub_error")
+        error = client.read_state().get("hub_error")
         if error:
             print(f"Bluetooth problem: {error}")
         return False
     finally:
-        _send_request(PAIR_REQUEST_PATH, "stop")
+        client.send_request(client.PAIR_REQUEST_PATH, "stop")
 
 
 def _pairing(rest: list[str]) -> int:
     """Open (60 s) or close the running bridge's pairing window, during which
     any Switch 2 controller held in SYNC is saved and connected."""
-    from .bridge import PAIR_REQUEST_PATH
 
     action = rest[0].lower() if rest else ""
     if action not in ("start", "stop") or len(rest) != 1:
         print("Usage: ngc pairing start|stop")
         return 1
-    if not _bridge_running():
+    if not client.live_state():
         print("The controller service isn't running. Start it first, or use `ngc pair`.")
         return 1
-    if not _send_request(PAIR_REQUEST_PATH, action):
+    if not client.send_request(client.PAIR_REQUEST_PATH, action):
         print("The controller service didn't respond.")
         return 1
     print("Pairing window open: hold SYNC on the controller." if action == "start"
@@ -424,7 +362,7 @@ def main(argv=None) -> int:
 
     cfg = Config.load()
 
-    if args.command == "pair" and _bridge_running():
+    if args.command == "pair" and client.live_state():
         if args.player is not None:
             print("--player needs the controller service stopped: "
                   "systemctl --user stop nso-gc.service")
@@ -443,7 +381,7 @@ def main(argv=None) -> int:
         if not args.mac:
             print("Usage: ngc remove --mac AA:BB:CC:DD:EE:FF")
             return 1
-        return _remove(cfg, args.mac)
+        return _remove(args.mac)
 
     if args.command == "swap":
         a, b = (args.players if args.players else (1, 2))

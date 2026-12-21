@@ -26,6 +26,9 @@ from bleak.exc import BleakDBusError
 
 from . import att
 from . import protocol as P
+from .client import (
+    BACK_BUTTON_REQUEST_PATH, JOYCON_REQUEST_PATH, PAIR_REQUEST_PATH, REMOVE_REQUEST_PATH,
+)
 from .config import CONFIG_DIR, Config, ControllerEntry, detect_adapter
 from .device import SwitchController
 from .back_buttons import BackButtons
@@ -41,18 +44,9 @@ from .status import BridgeState, ControllerState, clear_state, write_state
 
 # Written by system/bazzite-set-player-leds.py when emulator player order changes.
 _LED_PLAYERS_PATH = CONFIG_DIR / "led-players.json"
-# "split" / "join", written by `python -m ngc joycons ...` (e.g. from the TV
-# launcher) and consumed by the running bridge within one status interval.
-JOYCON_REQUEST_PATH = CONFIG_DIR / "joycon-request"
 # Written by older launchers' "Headset mode" toggle; now only cleared.
 HEADSET_REQUEST_PATH = CONFIG_DIR / "headset-request"
-# "assign GL|GR" / "clear [GL|GR]", written by the TV launcher; checked
-# every 0.1 s so the 5 s capture window starts right away.
-BACK_BUTTON_REQUEST_PATH = CONFIG_DIR / "backbutton-request"
-# "start" / "stop", written by the TV launcher's Pair button: for
-# _PAIRING_WINDOW_S the hub also takes Switch 2 controllers that aren't
-# saved yet (advertising in pairing mode, Sync held), saves and bonds them.
-PAIR_REQUEST_PATH = CONFIG_DIR / "pair-request"
+# How long a pairing window stays open (see client.PAIR_REQUEST_PATH).
 _PAIRING_WINDOW_S = 60.0
 
 
@@ -572,6 +566,9 @@ class _ConnectHub:
                         ctrl.att.dst_type = dst
                         worker.last_dst_type = dst
                         if worker.activate(ctrl, rebond=pairing):
+                            if worker._removed.is_set():  # removed while connecting
+                                worker.remove()
+                                return False, "removed"
                             worker._ready.set()
                             return True, "ok"
                         ctrl.close()
@@ -614,6 +611,8 @@ class _Worker:
         self.controller: Optional[SwitchController] = None
         self._disconnected = threading.Event()
         self._ready = threading.Event()
+        # Set when the controller is removed from the saved list.
+        self._removed = threading.Event()
         self._led_player: Optional[int] = None
         self.last_dst_type: Optional[int] = None
         # Set while this Joy-Con feeds the bridge's combined L+R pad instead
@@ -972,14 +971,16 @@ class _Worker:
         self._disconnected.set()
 
     def run(self) -> None:
-        self.hub.register(self)
-        while not self._stop.is_set():
+        def ended() -> bool:
+            return self._stop.is_set() or self._removed.is_set()
+
+        while not ended():
             self._ready.clear()
-            while not self._stop.is_set() and not self._ready.wait(1.0):
+            while not ended() and not self._ready.wait(1.0):
                 pass
-            if self._stop.is_set() or not self.is_connected():
+            if ended() or not self.is_connected():
                 continue
-            while not self._stop.is_set() and not self._disconnected.is_set():
+            while not ended() and not self._disconnected.is_set():
                 idle_sleep_s = self._idle_sleep_s()
                 if idle_sleep_s > 0 and self.controller is not None:
                     idle_for = time.monotonic() - self.controller.last_button_at
@@ -992,7 +993,14 @@ class _Worker:
                         self._sleep_for_idle()
                         break
                 self._disconnected.wait(0.5)
-            self._teardown_session(full=False)
+            if not self._removed.is_set():
+                self._teardown_session(full=False)
+
+    def remove(self) -> None:
+        """End the session for good (the controller was removed)."""
+        self._removed.set()
+        self._disconnected.set()
+        self._teardown_session(full=True)
 
     def cleanup(self) -> None:
         self._teardown_session(full=True)
@@ -1021,6 +1029,7 @@ class Bridge:
         self._headphone_numbers: dict[str, int] = {}
         # Last settings request's outcome, for GUIs (see settings.py).
         self.settings_result: str = ""
+        self.settings_count = 0  # requests handled, so a client can tell its own is done
         self._players: dict[object, int] = {}
         self._players_lock = threading.Lock()
         self._extra_dsu_slots: set[int] = set()
@@ -1204,6 +1213,7 @@ class Bridge:
         except Exception as exc:  # noqa: BLE001
             self.settings_result = f"Couldn't apply: {exc}"
             logger.warning("settings apply failed: %s", exc)
+        self.settings_count += 1
         self._publish_state()
 
     def _check_changeable(self, changes: dict, mac: Optional[str]) -> None:
@@ -1375,6 +1385,7 @@ class Bridge:
                     pairing=self.hub.pairing(),
                     settings=settings_mod.current(self.config),
                     settings_result=self.settings_result,
+                    settings_count=self.settings_count,
                     pairing_left_s=round(max(0.0, self.hub.pairing_until - time.monotonic()), 1),
                 )
             )
@@ -1410,6 +1421,7 @@ class Bridge:
                 self._check_joycon_request()
                 self._check_headset_request()
                 self._check_pair_request()
+                self._check_remove_request()
                 self._publish_state()
             except Exception as exc:  # noqa: BLE001
                 logger.debug("state publish failed: %s", exc)
@@ -1455,6 +1467,25 @@ class Bridge:
             self.hub.pairing_until = 0.0
             self.hub._new_seen.clear()
             logger.info("pairing window closed")
+
+    def _check_remove_request(self) -> None:
+        """Forget a saved controller, disconnecting it if it's on."""
+        try:
+            mac = REMOVE_REQUEST_PATH.read_text().strip().upper()
+            REMOVE_REQUEST_PATH.unlink()
+        except OSError:
+            return
+        if not self.config.remove_controller(mac):
+            logger.warning("can't remove %s: not saved", mac)
+            return
+        self.config.save()
+        worker = self.hub.workers_by_mac.pop(mac, None)
+        if worker is not None:
+            self.workers.remove(worker)
+            worker.remove()
+        self.close_headset_mic(mac)
+        self.close_headphones(mac)
+        logger.info("removed %s", mac)
 
     def _schedule_reorder(self) -> None:
         if self._stop.is_set():
