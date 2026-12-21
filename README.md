@@ -340,4 +340,5 @@ Pushing a tag like `v1.0.0` builds it on GitHub and publishes a release.
   [v1993/cemuhook-protocol](https://github.com/v1993/cemuhook-protocol), for the motion server
 - [bleak](https://github.com/hbldh/bleak) and [python-evdev](https://github.com/gvalkov/python-evdev)
 
-Licensed under [MIT](LICENSE).
+Licensed under [MIT](LICENSE). The AppImage also includes Qt and other
+software under their own licences: see [the list](packaging/licenses/THIRD-PARTY.md).

@@ -39,6 +39,18 @@ done
 # asks for libraries (libpcre.so.1) that newer distros have dropped.
 patchelf --remove-needed libpcre.so.1 --remove-needed libgnutls.so.30 "$QTLIB/libgthread-2.0.so.0"
 
+echo ">> licences"
+# In runtime/, so they're also in the installed copy. libxcb and xcb-util-keysyms
+# come without a licence file here, so packaging/licenses has theirs.
+cp -r /src/packaging/licenses "$APP/runtime/licenses"
+for pkg in opus glib2 libxkbcommon libwayland-cursor libwayland-egl xcb-util \
+           xcb-util-cursor xcb-util-image xcb-util-renderutil xcb-util-wm; do
+  files="$(rpm -qL "$pkg")"
+  [[ "$files" == /* ]] || { echo "no licence file for $pkg" >&2; exit 1; }
+  mkdir "$APP/runtime/licenses/$pkg"
+  cp -L $files "$APP/runtime/licenses/$pkg/"
+done
+
 echo ">> assembling"
 cp -r /src/ngc /src/gui "$APP/"
 mkdir -p "$APP/system" "$APP/systemd"
