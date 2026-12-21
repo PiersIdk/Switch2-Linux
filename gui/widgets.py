@@ -7,17 +7,14 @@ from typing import TYPE_CHECKING, Optional
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QSpinBox, QToolButton,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QSpinBox,
     QVBoxLayout, QWidget,
 )
 
 from ngc import settings as S
-from ngc.config import Config
 
 if TYPE_CHECKING:
     from .backend import Backend
-
-_DEFAULTS = Config()
 
 # Friendlier wording than the CLI's where a row has room for it.
 TITLES = {
@@ -151,17 +148,7 @@ class SettingRow(Row):
         self._sending = 0
         self._timer = QTimer(self, singleShot=True, interval=self.DELAY_MS)
         self._timer.timeout.connect(self._send)
-        # Always takes its space, so controls line up down the page.
-        self.reset = QToolButton(text="↺", autoRaise=True)
-        self.reset.setAccessibleName(f"Reset {TITLES.get(key, key)}")
-        self.reset.setToolTip("Reset to the default" if mac is None
-                              else "Use the setting for all controllers")
-        policy = self.reset.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
-        self.reset.setSizePolicy(policy)
-        self.reset.clicked.connect(self._reset)
         self.build()
-        self.controls.addWidget(self.reset)
 
     def build(self) -> None:
         raise NotImplementedError
@@ -177,15 +164,12 @@ class SettingRow(Row):
             self._timer.start()
 
     def _send(self) -> None:
-        self._change(self.value())
-
-    def _reset(self) -> None:
-        self._timer.stop()
-        self._change(None)
-
-    def _change(self, value) -> None:
         self._sending += 1
-        self.backend.change({self.key: value}, self.mac, self._sent)
+        self.backend.change({self.key: self.value()}, self.mac, self._sent)
+
+    def cancel(self) -> None:
+        """Drop an edit that hasn't been sent yet."""
+        self._timer.stop()
 
     def _sent(self, _ok: bool) -> None:
         self._sending -= 1
@@ -201,8 +185,6 @@ class SettingRow(Row):
         self._loading = True
         self.show_value(value)
         self._loading = False
-        self.reset.setVisible(self.key in source.own if self.mac is not None
-                              else value != getattr(_DEFAULTS, self.key))
 
 
 class CheckRow(SettingRow):

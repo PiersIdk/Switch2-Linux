@@ -13,12 +13,15 @@ from PySide6.QtWidgets import (
 )
 
 from ngc.back_buttons import ASSIGNABLE, BACK_BUTTONS
+from ngc.config import Config
 
 from . import installer
 from .backend import JOYCON_L, JOYCON_R, PRO2, Backend, Controller, Snapshot
 from .sticks import StickPreview
 from .theme import Glass
 from .widgets import Card, CheckBox, Row, label, setting_row
+
+_DEFAULTS = Config()
 
 STYLE = """
 #card { background: palette(base); border: 1px solid palette(midlight); border-radius: 8px; }
@@ -74,6 +77,30 @@ class Page(QScrollArea):
         for key in keys:
             self.rows.append(card.add(setting_row(backend, key, mac)))
         return card
+
+    def reset_button(self, backend: Backend, mac: Optional[str], question: str) -> QPushButton:
+        """Puts this page's settings back. Off while there's nothing to reset."""
+        def reset() -> None:
+            answer = QMessageBox.question(
+                self, "Reset settings", question,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel)
+            if answer == QMessageBox.StandardButton.Yes and self._changed:
+                for row in self.rows:
+                    row.cancel()
+                backend.change(dict.fromkeys(self._changed), mac)
+
+        self._changed: list[str] = []
+        self.reset = QPushButton("Reset settings to default…")
+        self.reset.setEnabled(False)
+        self.reset.clicked.connect(reset)
+        return self.reset
+
+    def set_changed(self, keys) -> None:
+        """Which settings aren't at their default. Ones that can't be changed
+        now (the mic, with its controller off) are left out."""
+        self._changed = [row.key for row in self.rows if row.key in keys and row.isEnabled()]
+        self.reset.setEnabled(bool(self._changed))
 
 
 class BackButtonRow(Row):
@@ -156,6 +183,11 @@ class ControllerPage(Page):
         remove = QPushButton("Remove controller…")
         remove.clicked.connect(self._remove)
         line = QHBoxLayout()
+        text = (f"Reset the settings on this page for {c.name}?\n\nIt'll use the ones on the All "
+                "controllers page, which are the defaults unless you've changed them.")
+        if c.kind == PRO2:
+            text += " The GL and GR buttons keep what they're set to."
+        line.addWidget(self.reset_button(backend, c.mac, text))
         line.addWidget(remove)
         line.addStretch()
         self.box.addLayout(line)
@@ -184,6 +216,7 @@ class ControllerPage(Page):
             self.capture.setVisible(bool(self.capture.text()))
         if self.mic_row is not None:
             self.mic_row.setEnabled(c.connected)
+        self.set_changed(c.own)
         if self.pair_button is not None:
             split = bool(snap.state.get("joycons_split"))
             self.pair_button.setText("Join" if split else "Split")
@@ -261,12 +294,20 @@ class SharedPage(Page):
         self.mic_row = self.rows[-1]
         self.settings_card(backend, "Joy-Con 2", [*MOUSE, "joycon_single_sideways"], None)
         self.settings_card(backend, "General", GENERAL, None)
+        line = QHBoxLayout()
+        line.addWidget(self.reset_button(
+            backend, None, "Reset the settings on this page to their defaults?\n\nSettings you've "
+            "changed on a controller's own page stay as they are."))
+        line.addStretch()
+        self.box.addLayout(line)
         self.box.addStretch()
 
     def refresh(self, snap: Snapshot) -> None:
         for row in self.rows:
             row.update_from(snap)
         self.mic_row.setEnabled(bool(snap.running and snap.state.get("pro2_connected")))
+        self.set_changed([key for key, value in snap.settings.items()
+                          if value != getattr(_DEFAULTS, key)])
 
 
 class ServicePage(Page):

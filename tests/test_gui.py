@@ -71,13 +71,21 @@ def test_pair_change_and_remove(running, app, window, monkeypatch):
     ctrl = bridge.workers[0].controller
 
     row = _row(page, "stick_deadzone_left")
-    assert row.reset.isHidden()
+    assert not page.reset.isEnabled()
     row.slider.setValue(15)
     assert _until(app, lambda: ctrl.stick_deadzones == (0.15, 0.0))
-    assert _until(app, lambda: not row.reset.isHidden())
+    _row(page, "idle_sleep_s").combo.setCurrentIndex(0)
+    assert _until(app, lambda: bridge.config.setting("idle_sleep_s", NEW) == 0)
+    assert _until(app, lambda: page.reset.isEnabled() and len(page._changed) == 2)
     assert row.spin.value() == 15
-    row.reset.click()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Cancel)
+    page.reset.click()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    assert row.spin.value() == 15  # cancelled
+    page.reset.click()
     assert _until(app, lambda: ctrl.stick_deadzones == (0.0, 0.0) and row.spin.value() == 0)
+    assert _until(app, lambda: not page.reset.isEnabled())
+    assert bridge.config.setting("idle_sleep_s", NEW) == 300
 
     # The preview: raw stick from the service, deadzone from the slider.
     assert _until(app, lambda: ctrl.stick_monitor is not None)
@@ -149,6 +157,12 @@ def test_service_stopped_edits_config(app, monkeypatch, tmp_path, request):
     idle = _row(window.shared, "idle_sleep_s")
     idle.combo.setCurrentIndex(0)
     assert _until(app, lambda: json.loads(config.CONFIG_PATH.read_text())["idle_sleep_s"] == 0)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    assert _until(app, lambda: window.shared.reset.isEnabled())
+    window.shared.reset.click()
+    assert _until(app, lambda: json.loads(config.CONFIG_PATH.read_text())["idle_sleep_s"] == 300)
+    assert json.loads(config.CONFIG_PATH.read_text())["controllers"][0]["settings"] == {
+        "joycon_mouse_speed": 150}
 
 
 def test_setup_button(app, monkeypatch, tmp_path, request):
