@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Optional
 
 from PySide6.QtCore import QSize, Qt
@@ -16,7 +17,7 @@ from ngc.back_buttons import ASSIGNABLE, BACK_BUTTONS
 from ngc.config import Config
 
 from . import installer
-from .backend import JOYCON_L, JOYCON_R, PRO2, Backend, Controller, Snapshot
+from .backend import JOYCON_L, JOYCON_PAIR, JOYCON_R, PRO2, Backend, Controller, Snapshot
 from .sticks import StickPreview
 from .theme import Glass
 from .widgets import Card, CheckBox, Row, label, setting_row
@@ -47,6 +48,13 @@ def status_text(c: Controller, running: bool) -> str:
         return "Service stopped"
     if not c.connected:
         return "Off"
+    if c.parts:
+        def battery(part: Controller) -> str:
+            return f" {part.battery}%" if part.battery is not None else ""
+        left, right = c.parts
+        if left.connected and right.connected:
+            return f"Connected · L{battery(left)} · R{battery(right)}"
+        return f"Only left on{battery(left)}" if left.connected else f"Only right on{battery(right)}"
     return "Connected" + (f" · {c.battery}%" if c.battery is not None else "")
 
 
@@ -151,8 +159,13 @@ class ControllerPage(Page):
         self.back_rows: list[BackButtonRow] = []
         self.mic_row = self.pair_button = None
 
-        card = self.settings_card(backend, "Sticks", STICKS.get(
-            c.kind, ["stick_deadzone_left", "stick_deadzone_right"]), c.mac)
+        if c.parts:
+            left, right = c.parts
+            card = self.settings_card(backend, "Sticks", ["stick_deadzone_left"], left.mac)
+            self.rows.append(card.add(setting_row(backend, "stick_deadzone_right", right.mac)))
+        else:
+            card = self.settings_card(backend, "Sticks", STICKS.get(
+                c.kind, ["stick_deadzone_left", "stick_deadzone_right"]), c.mac)
         sliders = {row.key.rsplit("_", 1)[1]: row for row in self.rows}
         self.preview = StickPreview(backend.sticks, c.mac,
                                     {side: row.value for side, row in sliders.items()},
@@ -161,7 +174,8 @@ class ControllerPage(Page):
         for row in sliders.values():
             row.spin.valueChanged.connect(self.preview.redraw)
         card.box.insertWidget(1, self.preview)
-        self._was_connected = False
+        self._was_connected: list[bool] = []
+        self._switched_at = 0.0
         if c.kind == PRO2:
             card = self.card("Back buttons")
             card.add(label("These apply to every Pro Controller 2.", "help"))
@@ -170,17 +184,16 @@ class ControllerPage(Page):
             self.capture = card.add(label("", "help", wrap=True))
             self.settings_card(backend, "Headphone jack", ["pro2_headphones", "pro2_mic"], c.mac)
             self.mic_row = self.rows[-1]
-        elif c.kind in (JOYCON_L, JOYCON_R):
+        elif c.kind in (JOYCON_L, JOYCON_R, JOYCON_PAIR):
             self.settings_card(backend, "Mouse", MOUSE, c.mac)
-            row = self.card("Joy-Con pair").add(Row(
-                "Use as two controllers", "Splits a connected pair so two people can play. They "
-                "pair up again after both are turned off."))
-            self.pair_button = QPushButton("Split")
+            row = self.pair_row = Row("Use as two controllers" if c.parts else "Use as a pair", " ")
+            self.card("Joy-Con pair").add(row)
+            self.pair_button = QPushButton("Split" if c.parts else "Join")
             self.pair_button.clicked.connect(self._split_or_join)
             row.controls.addWidget(self.pair_button)
         self.settings_card(backend, "General", GENERAL, c.mac)
 
-        remove = QPushButton("Remove controller…")
+        remove = QPushButton("Remove both…" if c.parts else "Remove controller…")
         remove.clicked.connect(self._remove)
         line = QHBoxLayout()
         text = (f"Reset the settings on this page for {c.name}?\n\nIt'll use the ones on the All "
@@ -197,10 +210,16 @@ class ControllerPage(Page):
         text = status_text(c, snap.running)
         if c.connected:
             text = f"Player {c.player} · {text}"
-        self.subtitle.setText(f"{text} · {c.mac}")
-        if c.connected != self._was_connected:
-            self._was_connected = c.connected
-            self.preview.set_connected(c.connected)
+        self.subtitle.setText(f"{text} · {c.mac.replace('+', ' and ')}")
+        connected = [part.connected for part in c.parts or [c]]
+        if connected != self._was_connected:
+            self._was_connected = connected
+            if c.parts:
+                self.preview.set_connected(all(connected), "Turn both Joy-Cons on to calibrate them."
+                                           if any(connected) else
+                                           "Turn the Joy-Cons on to see their sticks move here.")
+            else:
+                self.preview.set_connected(c.connected)
         window = self.window()
         if c.connected and window.isVisible() and not window.isMinimized():
             self.backend.sticks.watch(c.mac)
@@ -218,18 +237,36 @@ class ControllerPage(Page):
             self.mic_row.setEnabled(c.connected)
         self.set_changed(c.own)
         if self.pair_button is not None:
+            both = (snap.state.get("joycons_connected") or 0) >= 2
             split = bool(snap.state.get("joycons_split"))
-            self.pair_button.setText("Join" if split else "Split")
-            self.pair_button.setEnabled((snap.state.get("joycons_connected") or 0) >= 2)
+            # The service takes a moment, then this page is replaced.
+            waiting = time.monotonic() - self._switched_at < 5.0
+            self.pair_button.setEnabled(both and (split or bool(c.parts)) and not waiting)
+            self.pair_row.help.setText(
+                ("Splitting…" if c.parts else "Joining…") if waiting else
+                "Splits them so two people can play, each holding one sideways. They pair up again "
+                "after both are turned off." if c.parts else
+                "Makes the left and right one controller again." if split else
+                "A left and a right Joy-Con pair up by themselves when both are on.")
 
     def _split_or_join(self) -> None:
         action = "join" if self.backend.now.state.get("joycons_split") else "split"
-        self.backend.request("JOYCON_REQUEST_PATH", action)
+        self._switched_at = time.monotonic()
+        self.pair_button.setEnabled(False)
+
+        def done(ok: bool) -> None:
+            if not ok:
+                self._switched_at = 0.0
+
+        self.backend.request("JOYCON_REQUEST_PATH", action, done)
 
     def _remove(self) -> None:
         answer = QMessageBox.question(
-            self, "Remove controller", f"Remove {self.name}?\n\nIts settings are deleted too. "
-            "To use it again you'll need to pair it.",
+            self, "Remove controller", (
+                "Remove both Joy-Cons?\n\nTheir settings are deleted too. To use them again "
+                "you'll need to pair them." if self.kind == JOYCON_PAIR else
+                f"Remove {self.name}?\n\nIts settings are deleted too. To use it again you'll "
+                "need to pair it."),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel)
         if answer == QMessageBox.StandardButton.Yes:
@@ -441,7 +478,7 @@ class PairDialog(QDialog):
 
     def start(self) -> None:
         self.found, self._opened = None, False
-        self._before = {c.mac for c in self.backend.now.controllers if c.connected}
+        self._before = {c.mac for c in self.backend.now.singles if c.connected}
         self._show("Hold Sync on the controller",
                    "Keep holding until its lights sweep from side to side. For Joy-Cons, add the "
                    "left and right one at a time.", waiting=True)
@@ -468,7 +505,7 @@ class PairDialog(QDialog):
     def refresh(self, snap: Snapshot) -> None:
         if not self.waiting:
             return
-        for c in snap.controllers:
+        for c in snap.singles:
             if c.connected and c.mac not in self._before:
                 self.found = c.mac
                 self._show(f"{c.name} is connected",
@@ -579,7 +616,7 @@ class MainWindow(QMainWindow):
     # Sidebar ------------------------------------------------------------
 
     def _fill_list(self, snap: Snapshot) -> None:
-        """Keys are MACs, or "empty" / "shared" / "service"."""
+        """Keys are MACs ("LEFT+RIGHT" for a pair), or "empty" / "shared" / "service"."""
         items = [(c.mac, f"{c.name}\n{status_text(c, snap.running)}") for c in snap.controllers]
         items = items or [("empty", "No controllers yet")]
         items += [("shared", "All controllers"), ("service", "Service")]
@@ -589,9 +626,12 @@ class MainWindow(QMainWindow):
             for i, (_, text) in enumerate(items):
                 self.list.item(i).setText(text)
         else:
-            old = {k for k, _ in self._items}
+            old = {mac for k, _ in self._items for mac in k.split("+")}
             current = self.key()
-            new = [k for k, _ in items if ":" in k and k not in old] if self._items else []
+            new = [k for k, _ in items
+                   if ":" in k and not old.issuperset(k.split("+"))] if self._items else []
+            # The page's Joy-Cons, after they've been split or joined.
+            same = [k for k, _ in items if set(k.split("+")) & set(current.split("+"))]
             self.list.blockSignals(True)
             self.list.clear()
             for key, text in items:
@@ -600,7 +640,7 @@ class MainWindow(QMainWindow):
                 self.list.addItem(item)
             keys = [k for k, _ in items]
             # Show a controller that was just added.
-            want = new[0] if new else current if current in keys else keys[0]
+            want = (new or same or keys)[0]
             self.list.setCurrentRow(keys.index(want))
             self.list.blockSignals(False)
         self._items = items

@@ -44,7 +44,8 @@ def rest_deadzone(samples: list[tuple[float, float]]) -> int:
 
 
 class StickListener(QObject):
-    """Asks the service for one controller's sticks and receives them."""
+    """Asks the service for a controller's (or a Joy-Con pair's) sticks and
+    receives them."""
 
     moved = Signal(str, object, object)   # MAC, left (x, y), right (x, y)
 
@@ -87,15 +88,19 @@ class StickListener(QObject):
         self._notifier.activated.connect(self._read)
 
     def _read(self, *_args) -> None:
-        latest = None
+        latest = {}
         while self._sock is not None:
             try:
-                latest = self._sock.recv(64)
+                data = self._sock.recv(64)
             except OSError:
                 break
-        if latest is not None and len(latest) == SAMPLE.size:
-            lx, ly, rx, ry = SAMPLE.unpack(latest)
-            self.moved.emit(self._mac, (lx, ly), (rx, ry))
+            if len(data) == SAMPLE.size:
+                index, lx, ly, rx, ry = SAMPLE.unpack(data)
+                latest[index] = (lx, ly), (rx, ry)
+        macs = self._mac.split("+")
+        for index, (left, right) in latest.items():
+            if index < len(macs):
+                self.moved.emit(macs[index], left, right)
 
     def _shut(self) -> None:
         if self._sock is not None:
@@ -182,7 +187,10 @@ class StickPreview(QWidget):
         self._samples: dict[str, list[tuple[float, float]]] = {}
         self._timer = QTimer(self, interval=100)
         self._timer.timeout.connect(self._tick)
-        self.mac, self._deadzones = mac, sticks
+        self._deadzones = sticks
+        # A pair ("LEFT+RIGHT") has a stick on each half.
+        macs = mac.split("+")
+        self._macs = {"left": macs[0], "right": macs[-1]}
         self.dials: dict[str, StickDial] = {}
         self.texts = {}
         box = QVBoxLayout(self)
@@ -253,22 +261,24 @@ class StickPreview(QWidget):
     def _measuring(self) -> bool:
         return self._timer.isActive() and time.monotonic() - self._started >= self.READY_S
 
-    def set_connected(self, on: bool) -> None:
+    def set_connected(self, on: bool, off_text: str = "Turn the controller on to see its "
+                      "sticks move here.") -> None:
+        """Call when it connects or disconnects; a pair is on if both halves are."""
         self._timer.stop()
         self.calibrate.setEnabled(on)
         self.hint.setText("Move the sticks: the ring is where the stick is, the dot is what games "
                           "see. Inside the shaded area, games see no movement." if on else
-                          "Turn the controller on to see its sticks move here.")
+                          off_text)
         if not on:
             for dial in self.dials.values():
                 dial.position = None
         self.redraw()
 
     def _moved(self, mac: str, left, right) -> None:
-        if mac != self.mac:
+        if mac not in self._macs.values():
             return
         for side, position in (("left", left), ("right", right)):
-            if side in self.dials:
+            if side in self.dials and self._macs[side] == mac:
                 self.dials[side].position = position
                 if self._measuring:
                     self._samples[side].append(position)

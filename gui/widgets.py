@@ -124,7 +124,8 @@ class Row(QWidget):
         line.setSpacing(16)
         text = QVBoxLayout()
         text.setSpacing(2)
-        text.addWidget(label(title))
+        self.title = label(title)
+        text.addWidget(self.title)
         self.help = label(help_text, "help", wrap=True)
         self.help.setVisible(bool(help_text))
         text.addWidget(self.help)
@@ -135,7 +136,7 @@ class Row(QWidget):
 
 
 class SettingRow(Row):
-    """One setting, for ``mac`` or (None) for every controller. Subclasses
+    """One setting, for ``mac`` (both, for a pair) or (None) for every controller. Subclasses
     provide the control; edits are sent after a short pause so dragging a
     slider doesn't send a request per step."""
 
@@ -175,6 +176,8 @@ class SettingRow(Row):
         self._sending -= 1
         self.update_from(self._latest)
 
+    MIXED = " The left and right are set differently now; changing it sets both."
+
     def update_from(self, source) -> None:
         """``source`` is a Controller or a Snapshot (both have .settings)."""
         self._latest = source
@@ -182,6 +185,10 @@ class SettingRow(Row):
         if self._timer.isActive() or self._sending or self.key not in source.settings:
             return
         value = source.settings[self.key]
+        text = HELP.get(self.key, S.SETTINGS[self.key].help)
+        if self.key in getattr(source, "mixed", ()):
+            text += self.MIXED
+        self.help.setText(text)
         self._loading = True
         self.show_value(value)
         self._loading = False

@@ -27,7 +27,7 @@ BACK_BUTTON_REQUEST_PATH = CONFIG_DIR / "backbutton-request"
 PAIR_REQUEST_PATH = CONFIG_DIR / "pair-request"
 # MAC of a saved controller to disconnect and forget.
 REMOVE_REQUEST_PATH = CONFIG_DIR / "remove-request"
-# {"controller": MAC, "socket": path}: send that controller's sticks there for a
+# {"controller": MAC or "MAC+MAC", "socket": path}: send that controller's sticks there for a
 # few seconds (see monitor.py).
 MONITOR_REQUEST_PATH = CONFIG_DIR / "monitor-request"
 

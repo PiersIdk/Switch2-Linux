@@ -24,6 +24,7 @@ POLL_MS = 500
 SERVICE_POLL_MS = 3000
 
 PRO2, JOYCON_L, JOYCON_R, GAMECUBE, OTHER = "pro2", "joycon-l", "joycon-r", "gamecube", "other"
+JOYCON_PAIR = "joycon-pair"
 
 
 def kind_of(name: str) -> str:
@@ -44,10 +45,37 @@ class Controller:
     battery: Optional[int] = None
     settings: dict = field(default_factory=dict)
     own: list = field(default_factory=list)
+    # A Joy-Con pair is one of these with its left and right in ``parts`` and
+    # both addresses, joined with "+", as its ``mac``. ``mixed``: settings the
+    # two have different values for.
+    parts: list[Controller] = field(default_factory=list)
+    mixed: list = field(default_factory=list)
 
     @property
     def kind(self) -> str:
-        return kind_of(self.name)
+        return JOYCON_PAIR if self.parts else kind_of(self.name)
+
+
+def paired(controllers: list[Controller]) -> list[Controller]:
+    """The list with a left and a right Joy-Con shown as one controller. Left
+    alone if there are several of a side, as it isn't known who goes with whom."""
+    lefts = [c for c in controllers if c.kind == JOYCON_L]
+    rights = [c for c in controllers if c.kind == JOYCON_R]
+    if len(lefts) != 1 or len(rights) != 1:
+        return controllers
+    left, right = lefts[0], rights[0]
+    settings = {**left.settings}
+    if "stick_deadzone_right" in right.settings:
+        settings["stick_deadzone_right"] = right.settings["stick_deadzone_right"]
+    pair = Controller(
+        f"{left.mac}+{right.mac}", "Joy-Con 2 (Pair)", (left if left.connected else right).player,
+        left.connected or right.connected, None, settings, sorted({*left.own, *right.own}),
+        [left, right],
+        [k for k, v in left.settings.items()
+         if not k.startswith("stick_deadzone") and right.settings.get(k) != v])
+    first = min(controllers.index(left), controllers.index(right))
+    rest = [c for c in controllers if c is not left and c is not right]
+    return [*rest[:first], pair, *rest[first:]]
 
 
 @dataclass
@@ -57,6 +85,21 @@ class Snapshot:
     controllers: list[Controller] = field(default_factory=list)
     settings: dict = field(default_factory=dict)
     state: dict = field(default_factory=dict)   # the service's state.json
+
+    @property
+    def singles(self) -> list[Controller]:
+        """Every controller, with a pair's two Joy-Cons separately."""
+        return [part for c in self.controllers for part in (c.parts or [c])]
+
+
+def _each(mac: Optional[str], action: Callable) -> tuple[bool, str]:
+    """Do something for a controller, or for each half of a pair."""
+    ok, message = True, ""
+    for one in mac.split("+") if mac else [None]:
+        ok, message = action(one)
+        if not ok:
+            break
+    return ok, message
 
 
 def _saved_config() -> Config:
@@ -79,6 +122,8 @@ def snapshot(installed: bool) -> Snapshot:
                        c.get("settings") or {}, c.get("own_settings") or [])
             for c in state.get("controllers") or []
         ]
+        if not state.get("joycons_split"):
+            controllers = paired(controllers)
         return Snapshot(True, True, controllers, state.get("settings") or {}, state)
     config = _saved_config()
     controllers = [
@@ -86,7 +131,7 @@ def snapshot(installed: bool) -> Snapshot:
                    settings=S.current(config, e.mac), own=sorted(config.overrides(e.mac)))
         for e in config.entries()
     ]
-    return Snapshot(installed, False, controllers, S.current(config),
+    return Snapshot(installed, False, paired(controllers), S.current(config),
                     {"pro2_back_buttons": config.pro2_back_buttons})
 
 
@@ -198,7 +243,7 @@ class Backend(QObject):
     # Actions ------------------------------------------------------------
 
     def change(self, changes: dict, mac: Optional[str], done: Optional[Callable] = None) -> None:
-        self.run(lambda: client.change_settings(changes, mac), done, quiet=True)
+        self.run(lambda: _each(mac, lambda m: client.change_settings(changes, m)), done, quiet=True)
 
     def request(self, path_name: str, payload: str, done: Optional[Callable] = None) -> None:
         def send() -> tuple[bool, str]:
@@ -208,7 +253,7 @@ class Backend(QObject):
         self.run(send, done)
 
     def remove(self, mac: str) -> None:
-        self.run(lambda: client.remove_controller(mac))
+        self.run(lambda: _each(mac, client.remove_controller))
 
     def service(self, action: str) -> None:
         self.run(lambda: service_action(action), lambda ok: self._poll_service())

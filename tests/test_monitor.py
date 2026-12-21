@@ -34,7 +34,7 @@ def test_sends_sticks_before_the_deadzone_and_expires(tmp_path):
     report.left_stick_raw, report.right_stick_raw = (2400, 2000), (2000, 1500)
     left, right, _, _ = ctrl.calibrated_input(report)
     assert left == (0.0, 0.0)
-    assert SAMPLE.unpack(sock.recv(64)) == pytest.approx((0.4, 0.0, 0.0, -0.5))
+    assert SAMPLE.unpack(sock.recv(64)) == pytest.approx((0, 0.4, 0.0, 0.0, -0.5))
 
     for _ in range(50):  # reports come far faster than the preview needs
         ctrl.calibrated_input(report)
@@ -43,6 +43,20 @@ def test_sends_sticks_before_the_deadzone_and_expires(tmp_path):
     sock.close()
     time.sleep(0.05)
     ctrl.calibrated_input(report)  # the app has gone: input carries on
+
+
+def test_both_halves_of_a_pair(tmp_path):
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.setblocking(False)
+    path = str(tmp_path / "s")
+    sock.bind(path)
+    monitor, other = StickMonitor(), "11:11:11:11:11:11"
+    monitor.handle_request(json.dumps({"controller": f"{MAC}+{other}", "socket": path}).encode(), 9.0)
+    monitor.sender_for(MAC, 10.0)((0.5, 0.0), (0.0, 0.0))
+    monitor.sender_for(other, 10.0)((0.0, 0.0), (0.0, 1.0))  # not held back by the first
+    assert SAMPLE.unpack(sock.recv(64)) == (0, 0.5, 0.0, 0.0, 0.0)
+    assert SAMPLE.unpack(sock.recv(64)) == (1, 0.0, 0.0, 0.0, 1.0)
+    sock.close()
 
 
 def test_bad_requests():
