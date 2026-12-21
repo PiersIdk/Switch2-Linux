@@ -6,12 +6,15 @@ Run with: python -m pytest tests
 import os
 import subprocess
 import sys
+import time
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
 
 from gui import installer
 from ngc import steam_game as G
+from ngc.bridge import Bridge
 
 
 @pytest.fixture
@@ -95,3 +98,36 @@ def test_launcher_starts_the_game_where_steam_did(tmp_path, runtime):
                        cwd=cwd, capture_output=True, text=True, timeout=30,
                        env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "config")})
     assert (r.stdout.split("\n")[:2], r.returncode) == ([str(cwd), "a  b"], 7), r.stderr
+
+
+@pytest.mark.parametrize("hidden", [True, False])
+def test_pads_are_kept_while_a_game_they_are_hidden_from_runs(monkeypatch, tmp_path, hidden):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    removed = []
+    pad = SimpleNamespace(remove_stale_pad=lambda *a: removed.append(a))
+    bridge = SimpleNamespace(workers=[pad], _joycon_pairs={"pair": pad})
+    code = (f"import sys; sys.path.insert(0, {str(Path(G.__file__).parent)!r})\n"
+            "import steam_game as G\n"
+            f"G.prepare = lambda c, e: ({['env'] if hidden else []!r} + c, 'note')\n"
+            "G.main(['sleep', '30'])")
+    game = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        end = time.monotonic() + 10
+        while "sleep" not in Path(f"/proc/{game.pid}/comm").read_text():
+            assert time.monotonic() < end
+            time.sleep(0.02)
+        Bridge._remove_stale_pads(bridge, 0.0)
+        assert len(removed) == (0 if hidden else 2)
+    finally:
+        game.kill()
+        game.wait()
+    removed.clear()
+    Bridge._remove_stale_pads(bridge, 0.0)
+    assert len(removed) == 2
+
+
+def test_a_reused_process_id_is_not_the_game(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "nso-gc").mkdir()
+    (tmp_path / "nso-gc/hiding-game").write_text(f"{os.getpid()} 1")
+    assert not G.hiding_game_running()

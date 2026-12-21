@@ -43,6 +43,7 @@ from . import settings as settings_mod
 from .settings import SETTINGS_REQUEST_PATH
 from .motion_evdev import MotionEvdev
 from .status import BridgeState, ControllerState, clear_state, write_state
+from .steam_game import hiding_game_running
 
 # Written by system/bazzite-set-player-leds.py when emulator player order changes.
 _LED_PLAYERS_PATH = CONFIG_DIR / "led-players.json"
@@ -94,6 +95,7 @@ _HUB_IDLE_RESTART_CYCLES = 80  # ~20s at default scan cadence
 # disappearing when it sleeps. Kept forever, a sleeping pad's device stayed
 # listed ahead of the one in use and apps that pick "the latest" controller
 # (the TV launcher's glyphs and evdev reader) latched onto the stale one.
+# The exception is while a game runs that pads are hidden from (steam_game.py).
 PAD_REMOVE_GRACE_S = 15.0
 # Pause between scan bursts while one Joy-Con half is linked and its partner
 # is not; keeps the radio mostly free for the live link.
@@ -1432,15 +1434,20 @@ class Bridge:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("player LED update failed for %s: %s", worker.entry.mac, exc)
 
+    def _remove_stale_pads(self, now: float) -> None:
+        if hiding_game_running():
+            return  # a pad made again wouldn't be hidden from that game
+        for worker in self.workers:
+            worker.remove_stale_pad(now)
+        for pair in list(self._joycon_pairs.values()):
+            pair.remove_stale_pad(now, PAD_REMOVE_GRACE_S)
+
     def _state_loop(self) -> None:
         while not self._stop.wait(_STATUS_INTERVAL_S):
             try:
                 self._apply_led_overrides()
                 now = time.monotonic()
-                for worker in self.workers:
-                    worker.remove_stale_pad(now)
-                for pair in list(self._joycon_pairs.values()):
-                    pair.remove_stale_pad(now, PAD_REMOVE_GRACE_S)
+                self._remove_stale_pads(now)
                 self._check_joycon_request()
                 self._check_headset_request()
                 self._check_pair_request()

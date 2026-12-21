@@ -9,6 +9,9 @@ If Steam's copy is there, the game runs with our controllers hidden from it (no
 other program is affected). If not, it's told their button layout. Controllers
 have to be on before the game starts. Whatever goes wrong, the game still starts.
 
+Hiding ends if a virtual gamepad is removed and made again, so the service keeps
+those of disconnected controllers until the game closes: see hiding_game_running.
+
 Runs as a plain script with only the standard library, so it starts fast and
 changes nothing else about how the game runs.
 """
@@ -95,6 +98,28 @@ def find_bwrap() -> str:
     return ""
 
 
+def _folder() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "nso-gc"
+
+
+def _started(pid: str) -> str:
+    """When a process started, so a reused process id isn't mistaken for it."""
+    stat = _read(Path("/proc") / pid / "stat")
+    return stat.rpartition(")")[2].split()[19] if stat else ""
+
+
+def _note_running() -> None:
+    # The game replaces this process, so it has the same id and start time.
+    pid = str(os.getpid())
+    (_folder() / "hiding-game").write_text(f"{pid} {_started(pid)}")
+
+
+def hiding_game_running() -> bool:
+    """For the service: is a game running with our controllers hidden from it?"""
+    pid, _, started = _read(_folder() / "hiding-game").partition(" ")
+    return pid.isdigit() and bool(started) and _started(pid) == started
+
+
 def prepare(command: list[str], env: dict[str, str]) -> tuple[list[str], str]:
     """The command to run instead, and what was done. Adds to ``env``."""
     nodes = our_nodes()
@@ -127,9 +152,10 @@ def main(command: list[str]) -> int:
     except Exception as exc:  # noqa: BLE001 - the game must start regardless
         run, note, env = command, f"nothing was changed: {exc!r}", dict(os.environ)
     try:
-        folder = Path(env.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "nso-gc"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "last-game.log").write_text(f"{time.strftime('%F %T')} {note}\n")
+        _folder().mkdir(parents=True, exist_ok=True)
+        (_folder() / "last-game.log").write_text(f"{time.strftime('%F %T')} {note}\n")
+        if run != command:
+            _note_running()
     except OSError:
         pass
     try:
