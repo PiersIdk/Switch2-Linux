@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import socket
@@ -10,15 +11,36 @@ import tempfile
 import time
 from typing import Callable, Optional
 
-from PySide6.QtCore import QObject, QPointF, QSize, QSocketNotifier, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QSize, QSocketNotifier, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPalette, QPen
-from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from ngc import client
 from ngc.monitor import RENEW_S, SAMPLE
 from ngc.settings import radial_deadzone
 
 from .widgets import label
+
+
+MARGIN = 2          # % added above the highest resting position
+MOVED = 0.06        # further than this from the average: someone moved it
+MAX_REST = 0.25     # resting further out than this isn't something to hide
+MIN_SAMPLES = 40    # of about 150 in 5 seconds
+
+
+def rest_deadzone(samples: list[tuple[float, float]]) -> int:
+    """The deadzone (%) that covers a stick at rest. Raises ValueError, with
+    what to tell the user, if the samples don't show one."""
+    if len(samples) < MIN_SAMPLES:
+        raise ValueError("Not enough readings came from the controller. Try again.")
+    middle = [sum(axis) / len(samples) for axis in zip(*samples)]
+    if max(math.dist(xy, middle) for xy in samples) > MOVED:
+        raise ValueError("A stick moved. Put the controller down and try again.")
+    highest = max(math.hypot(*xy) for xy in samples)
+    if highest > MAX_REST:
+        raise ValueError(f"A stick is resting {highest:.0%} from its centre. Check nothing is "
+                         "pushing it, then try again.")
+    return math.ceil(round(highest * 100, 3)) + MARGIN
 
 
 class StickListener(QObject):
@@ -146,11 +168,20 @@ class StickDial(QWidget):
 class StickPreview(QWidget):
     """One dial per stick. ``sticks`` maps "left" / "right" to a function
     giving that stick's deadzone in percent (the slider's, so dragging it
-    shows straight away)."""
+    shows straight away); ``apply`` takes new deadzones by stick."""
+
+    READY_S = 2.0
+    MEASURE_S = 5.0
 
     def __init__(self, listener: StickListener, mac: str,
-                 sticks: dict[str, Callable[[], int]]) -> None:
+                 sticks: dict[str, Callable[[], int]],
+                 apply: Callable[[dict[str, int]], None]) -> None:
         super().__init__()
+        self._apply = apply
+        self._started = 0.0
+        self._samples: dict[str, list[tuple[float, float]]] = {}
+        self._timer = QTimer(self, interval=100)
+        self._timer.timeout.connect(self._tick)
         self.mac, self._deadzones = mac, sticks
         self.dials: dict[str, StickDial] = {}
         self.texts = {}
@@ -172,10 +203,56 @@ class StickPreview(QWidget):
         box.addLayout(line)
         self.hint = label("", "help", wrap=True)
         box.addWidget(self.hint)
+        self.calibrate = QPushButton("Calibrate deadzones")
+        self.calibrate.setToolTip("Measures the sticks at rest and sets deadzones just above that")
+        self.calibrate.clicked.connect(self._start)
+        line = QHBoxLayout()
+        line.addWidget(self.calibrate)
+        line.addStretch()
+        box.addLayout(line)
         listener.moved.connect(self._moved)
         self.set_connected(False)
 
+    # Calibrating --------------------------------------------------------
+
+    def _start(self) -> None:
+        self._samples = {side: [] for side in self.dials}
+        self._started = time.monotonic()
+        self.calibrate.setEnabled(False)
+        self._timer.start()
+        self._tick()
+
+    def _finish(self, text: str) -> None:
+        self._timer.stop()
+        self.calibrate.setEnabled(True)
+        self.hint.setText(text)
+
+    def _tick(self) -> None:
+        left = self.READY_S + self.MEASURE_S - (time.monotonic() - self._started)
+        if left > self.MEASURE_S:
+            self.hint.setText("Put the controller down and let go of the sticks…")
+            return
+        if left > 0:
+            self.hint.setText(f"Measuring. Keep the controller still for {math.ceil(left)} "
+                              "more seconds…")
+            return
+        try:
+            found = {side: rest_deadzone(samples) for side, samples in self._samples.items()}
+        except ValueError as exc:
+            self._finish(f"{exc} Your deadzones haven't changed.")
+            return
+        self._apply(found)
+        self._finish("Calibrated: " + ", ".join(f"{side} stick {value}%"
+                                                for side, value in found.items())
+                     + ". If a stick still drifts after you use it, raise its deadzone a little.")
+
+    @property
+    def _measuring(self) -> bool:
+        return self._timer.isActive() and time.monotonic() - self._started >= self.READY_S
+
     def set_connected(self, on: bool) -> None:
+        self._timer.stop()
+        self.calibrate.setEnabled(on)
         self.hint.setText("Move the sticks: the ring is where the stick is, the dot is what games "
                           "see. Inside the shaded area, games see no movement." if on else
                           "Turn the controller on to see its sticks move here.")
@@ -190,6 +267,8 @@ class StickPreview(QWidget):
         for side, position in (("left", left), ("right", right)):
             if side in self.dials:
                 self.dials[side].position = position
+                if self._measuring:
+                    self._samples[side].append(position)
         self.redraw()
 
     def redraw(self, *_args) -> None:

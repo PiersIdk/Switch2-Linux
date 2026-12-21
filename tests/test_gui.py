@@ -90,6 +90,19 @@ def test_pair_change_and_remove(running, app, window, monkeypatch):
     row.slider.setValue(20)
     assert dial.output == pytest.approx((0.5, 0.0)) and "60% → 50%" in page.preview.texts["left"].text()
     assert page.preview.texts["right"].text() == "Right: 100% → 100%"
+    # Calibrating: sticks at rest a little off centre.
+    page.preview.READY_S, page.preview.MEASURE_S = 0.2, 2.5
+    page.preview.calibrate.click()
+    assert not page.preview.calibrate.isEnabled()
+
+    def resting() -> bool:
+        if ctrl.stick_monitor is not None:
+            ctrl.stick_monitor((0.03, 0.02), (0.0, -0.011))
+        return page.preview.calibrate.isEnabled()
+
+    assert _until(app, resting)
+    assert "left stick 6%, right stick 4%" in page.preview.hint.text()
+    assert _until(app, lambda: ctrl.stick_deadzones == (0.06, 0.04))
     window.list.setCurrentRow(1)  # another page: the service stops sending by itself
     assert _until(app, lambda: ctrl.stick_monitor is None)
     window.list.setCurrentRow(0)

@@ -128,7 +128,9 @@ class ControllerPage(Page):
             c.kind, ["stick_deadzone_left", "stick_deadzone_right"]), c.mac)
         sliders = {row.key.rsplit("_", 1)[1]: row for row in self.rows}
         self.preview = StickPreview(backend.sticks, c.mac,
-                                    {side: row.value for side, row in sliders.items()})
+                                    {side: row.value for side, row in sliders.items()},
+                                    lambda found: [sliders[side].spin.setValue(value)
+                                                   for side, value in found.items()])
         for row in sliders.values():
             row.spin.valueChanged.connect(self.preview.redraw)
         card.box.insertWidget(1, self.preview)
