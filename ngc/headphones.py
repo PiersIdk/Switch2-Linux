@@ -10,7 +10,6 @@ attached, on a fixed 20 ms clock so the controller gets an even stream.
 from __future__ import annotations
 
 import ctypes
-import ctypes.util
 import logging
 import os
 import select
@@ -22,6 +21,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import protocol as P
+from .opus import load_opus
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +40,7 @@ class OpusEncoder:
     """48 kHz stereo, 20 ms, constant 240-byte packets (96 kbps CBR)."""
 
     def __init__(self) -> None:
-        name = ctypes.util.find_library("opus") or "libopus.so.0"
-        lib = ctypes.CDLL(name)
+        lib = load_opus()
         lib.opus_encoder_create.restype = ctypes.c_void_p
         lib.opus_encoder_create.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                             ctypes.POINTER(ctypes.c_int)]

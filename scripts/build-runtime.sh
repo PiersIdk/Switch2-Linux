@@ -34,15 +34,22 @@ rm -rf ./include ./share ./lib/pkgconfig ./lib/tcl* ./lib/tk* ./lib/itcl* ./lib/
   ./lib/libtcl* ./lib/libtk*
 cd "$PYDIR/lib/python3.12"
 rm -rf ./test ./idlelib ./tkinter ./turtledemo ./ensurepip ./lib2to3 \
-  ./site-packages/pip ./site-packages/pip-*
+  ./site-packages/pip ./site-packages/pip-* ./lib-dynload/_tkinter*
 cd "$PYDIR/lib/python3.12/site-packages/PySide6"
 rm -rf ./Qt/qml ./Qt/translations ./Qt/metatypes ./Qt/libexec ./include ./typesystems ./glue \
   ./doc ./scripts ./assistant ./designer ./linguist ./lrelease ./lupdate ./qmlformat ./qmllint \
   ./qmlls ./balsam ./balsamui ./svgtoqml ./qsb \
   ./Qt/plugins/designer ./Qt/plugins/qmltooling ./Qt/plugins/sqldrivers ./Qt/plugins/qmllint \
-  ./Qt/plugins/qmlls
+  ./Qt/plugins/qmlls ./Qt/plugins/egldeviceintegrations ./Qt/plugins/networkinformation \
+  ./Qt/plugins/tls ./Qt/plugins/printsupport ./Qt/plugins/virtualkeyboard \
+  ./Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so \
+  ./Qt/plugins/imageformats/libqpdf.so ./Qt/plugins/wayland-graphics-integration-server
 find . -type f \( -name '*Quick*' -o -name '*Qml*' -o -name '*Designer*' -o -name '*Qt6Help*' \
-  -o -name '*Qt6Sql*' -o -name '*Qt6Test*' -o -name '*ShaderTools*' -o -name '*.pyi' \) -delete
+  -o -name '*Qt6Sql*' -o -name '*Qt6Test*' -o -name '*ShaderTools*' -o -name '*Qt6Labs*' \
+  -o -name '*WaylandCompositor*' -o -name '*WaylandEglCompositor*' -o -name '*EglFS*' \
+  -o -name '*EglFs*' -o -name 'libqeglfs*' -o -name 'libqvnc*' -o -name 'libqlinuxfb*' \
+  -o -name 'libqminimalegl*' -o -name 'libqvkkhr*' -o -name '*Network*' -o -name 'QtTest.*' \
+  -o -name 'QtSql.*' -o -name 'QtHelp.*' -o -name '*PrintSupport*' -o -name '*.pyi' \) -delete
 cd "$ROOT"
 
 PYTHONDONTWRITEBYTECODE=1 "$PYDIR/bin/python3" \

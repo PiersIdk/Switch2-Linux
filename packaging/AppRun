@@ -1,0 +1,8 @@
+#!/bin/sh
+# Opens the settings app; `cli ...` runs a command, e.g. `cli settings`.
+APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+cd "$APPDIR" || exit 1
+export PYTHONNOUSERSITE=1
+unset PYTHONHOME PYTHONPATH
+if [ "$1" = cli ]; then shift; exec "$APPDIR/runtime/bin/python3" -m ngc "$@"; fi
+exec "$APPDIR/runtime/bin/python3" -m gui

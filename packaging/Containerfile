@@ -1,0 +1,6 @@
+# Build tools for the AppImage. glibc 2.28, so the result runs on older distros.
+FROM docker.io/library/almalinux:8
+RUN dnf -y -q install epel-release && dnf -y -q install gcc file findutils patchelf \
+  desktop-file-utils mesa-libGL mesa-libEGL fontconfig glib2 opus libxcb libxkbcommon \
+  libxkbcommon-x11 libwayland-cursor libwayland-egl xcb-util xcb-util-cursor xcb-util-image \
+  xcb-util-keysyms xcb-util-renderutil xcb-util-wm && dnf clean all

@@ -11,6 +11,7 @@ config.json
 decky/**/node_modules/
 decky/**/*.zip
 captures/
+dist/
 
 # Claude Code
 CLAUDE.md

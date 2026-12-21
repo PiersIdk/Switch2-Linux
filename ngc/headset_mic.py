@@ -11,7 +11,6 @@ pipe that a `module-pipe-source` virtual microphone reads, so any app
 from __future__ import annotations
 
 import ctypes
-import ctypes.util
 import errno
 import logging
 import os
@@ -20,6 +19,8 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Optional
+
+from .opus import load_opus
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +37,7 @@ FRAGMENT_LEN = 50
 
 
 def _load_opus():
-    name = ctypes.util.find_library("opus") or "libopus.so.0"
-    lib = ctypes.CDLL(name)
+    lib = load_opus()
     lib.opus_decoder_create.restype = ctypes.c_void_p
     lib.opus_decoder_create.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
     lib.opus_decode.restype = ctypes.c_int

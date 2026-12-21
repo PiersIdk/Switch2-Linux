@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Switch 2 Controllers
+Comment=Pair and set up Nintendo Switch 2 controllers
+Exec=switch2-controllers
+Icon=switch2-controllers
+Terminal=false
+Categories=Settings;HardwareSettings;

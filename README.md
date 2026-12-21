@@ -113,19 +113,18 @@ Key design choices:
 
 ### With the app
 
-An AppImage isn't published yet, so for now this runs from a checkout. It needs
-PySide6 to open (`requirements-gui.txt`), and `curl` and a C compiler for the
-first setup:
+Download `Switch2-Controllers-x86_64.AppImage` from the
+[releases page](https://github.com/PiersIdk/Switch2-Linux/releases), make it
+executable and open it. If there's no release yet,
+[build it yourself](#building-the-appimage).
 
-```bash
-git clone https://github.com/PiersIdk/Switch2-Linux.git
-cd Switch2-Linux
-python3 -m gui
-```
+It needs an x86_64 distro from about 2019 on (glibc 2.28) with systemd and
+BlueZ, so not Alpine, Void or Artix. NixOS needs `appimage-run`. If it says FUSE
+is missing, run it with `--appimage-extract-and-run`.
 
 Click **Set up**. It copies the app and its own Python to
 `~/.local/share/switch2-controllers`, installs and starts the `nso-gc` user
-service, and adds **Switch 2 Controllers** to your app menu. The checkout can
+service, and adds **Switch 2 Controllers** to your app menu. The AppImage can
 be deleted afterwards. Your password is only asked for if your user can't
 already use `/dev/uinput`. Updating and uninstalling are done from the app too,
 and commands are available as
@@ -393,6 +392,19 @@ for an EmuDeck setup (the installer applies it when it finds those configs):
 To apply it on its own, run `scripts/install-emulator-integration.sh`. Per-device MACs are
 read from `BAZZITE_*_MAC` env vars (empty by default; name-based classification
 works without them).
+
+## Building the AppImage
+
+Needs podman or docker:
+
+```bash
+bash scripts/build-appimage.sh      # -> dist/Switch2-Controllers-x86_64.AppImage
+bash packaging/test-distros.sh      # opens it on five distros in containers
+```
+
+Pushing a tag like `v1.0.0` builds it on GitHub and attaches it to a release. To
+run the app without building anything, install `requirements-gui.txt` and use
+`python3 -m gui`.
 
 ## Project layout
 
