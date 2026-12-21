@@ -124,6 +124,8 @@ def snapshot(installed: bool) -> Snapshot:
         ]
         if not state.get("joycons_split"):
             controllers = paired(controllers)
+        # Connected ones first, by player; the rest stay in the order they were added.
+        controllers.sort(key=lambda c: (not c.connected, c.player if c.connected else 0))
         return Snapshot(True, True, controllers, state.get("settings") or {}, state)
     config = _saved_config()
     controllers = [

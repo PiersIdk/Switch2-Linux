@@ -122,6 +122,34 @@ def test_pair_page(service, app, window, monkeypatch):
     assert _until(app, lambda: asked[-2:] == [("remove", L), ("remove", R)])
 
 
+def test_connected_controllers_come_first_by_player(service, app, window):
+    state, _ = service
+    pro, left, right = state["controllers"]
+    pro["connected"], left["player"], right["player"] = False, 1, 1
+    assert _until(app, lambda: _keys(window) == [PAIR, PRO, "shared", "service"])
+    pro["connected"], pro["player"] = True, 2
+    window.list.setCurrentRow(1)
+    assert _until(app, lambda: "Player 2" in window.pages[PRO].subtitle.text())
+    assert _keys(window)[0] == PAIR
+    # The order changes under the page being looked at, which stays open.
+    pro["player"], left["player"], right["player"] = 1, 2, 2
+    assert _until(app, lambda: _keys(window) == [PRO, PAIR, "shared", "service"])
+    assert window.key() == PRO
+    # Off ones keep the order they were added in, whatever player they were.
+    for c in (pro, left, right):
+        c["connected"] = False
+    pro["player"] = 4
+    assert _until(app, lambda: "Off" in dict(window._items)[PRO] and "Off" in dict(window._items)[PAIR])
+    assert _keys(window)[:2] == [PRO, PAIR]
+
+
+def test_opens_on_player_1(service, app, monkeypatch, request):
+    state, _ = service
+    state["controllers"][0]["connected"] = False
+    window = request.getfixturevalue("window")
+    assert _until(app, lambda: window.key() == PAIR)
+
+
 def test_different_values_are_pointed_out(service, app, window):
     state, _ = service
     state["controllers"][2]["settings"]["joycon_mouse"] = False
