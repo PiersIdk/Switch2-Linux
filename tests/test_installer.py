@@ -73,6 +73,7 @@ def test_install_update_uninstall(home):
 
     config.CONFIG_DIR.mkdir(parents=True)
     (config.CONFIG_DIR / "config.json").write_text("{}")
+    (config.CONFIG_DIR / "app.json").write_text("{}")
     (config.CONFIG_DIR / "mine.txt").write_text("keep")
     assert I.uninstall()[0]
     assert I.status().kind == "missing" and not target.exists() and not I.desktop_file().exists()

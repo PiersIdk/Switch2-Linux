@@ -21,6 +21,7 @@ def main() -> int:
     backend = Backend()
     window = MainWindow(backend, glass)
     window.show()
+    backend.check_updates()
     code = app.exec()
     backend.close()
     return code

@@ -5,18 +5,19 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
+from ngc import __version__
 from ngc.back_buttons import ASSIGNABLE, BACK_BUTTONS
 from ngc.config import Config
 
-from . import installer
+from . import installer, updates
 from .backend import GAMECUBE, JOYCON_L, JOYCON_PAIR, JOYCON_R, PRO2, Backend, Controller, Snapshot
 from .sticks import StickPreview
 from .theme import Glass
@@ -395,6 +396,13 @@ class ServicePage(Page):
         self.copy = QPushButton("Copy launch option")
         self.copy.clicked.connect(self._copy_option)
         self.game_row.controls.addWidget(self.copy)
+        row = card.add(Row(
+            "Check for new versions",
+            f"Asks GitHub once a day while the app is open. This is version {__version__}."))
+        self.updates = CheckBox("Check for new versions")
+        self.updates.setChecked(updates.enabled())
+        self.updates.clicked.connect(backend.set_update_check)
+        row.controls.addWidget(self.updates)
         self.remove_row = card.add(Row("Uninstall", " "))
         remove = QPushButton("Uninstall…")
         remove.clicked.connect(self._uninstall)
@@ -583,6 +591,9 @@ class MainWindow(QMainWindow):
         self.banner_button.clicked.connect(self._banner_action)
         line.addWidget(self.banner_text, 1)
         line.addWidget(self.banner_button)
+        self.banner_later = QPushButton("Not now")
+        self.banner_later.clicked.connect(self._skip_version)
+        line.addWidget(self.banner_later)
         banner_box = QVBoxLayout()
         banner_box.setContentsMargins(24, 16, 24, 0)
         banner_box.addWidget(self.banner)
@@ -611,6 +622,7 @@ class MainWindow(QMainWindow):
 
         self.pages: dict[str, ControllerPage] = {}
         self._items: list[tuple[str, str]] = []
+        self._skipped = ""   # a new version the user said "Not now" to
         backend.updated.connect(self.refresh)
         backend.message.connect(self._message)
         backend.refresh()
@@ -627,8 +639,14 @@ class MainWindow(QMainWindow):
     def needs_setup(self) -> bool:
         return not self.backend.setup.installed and not self.backend.now.running
 
+    def _skip_version(self) -> None:
+        self._skipped = self.backend.new_version
+        self.refresh(self.backend.now)
+
     def _banner_action(self) -> None:
-        if self.backend.setup.kind in ("update", "broken", "other"):
+        if self.banner_button.text() == "Download":
+            QDesktopServices.openUrl(QUrl(updates.page(self.backend.new_version)))
+        elif self.backend.setup.kind in ("update", "broken", "other"):
             self.backend.install()
         else:
             self.backend.service("start")
@@ -712,6 +730,7 @@ class MainWindow(QMainWindow):
         self.banner_text.setText(text)
         self.banner_button.setText(button)
         self.banner_button.setVisible(bool(button))
+        self.banner_later.setVisible(button == "Download")
         self.banner.setVisible(bool(text))
 
     def _banner(self, snap: Snapshot) -> tuple[str, str]:
@@ -732,6 +751,9 @@ class MainWindow(QMainWindow):
             return f"Bluetooth problem: {error}", ""
         if not snap.running:
             return "The controller service is stopped, so controllers can't connect.", "Start"
+        new = self.backend.new_version
+        if new and new != self._skipped:
+            return f"Version {new} is available. Download it, open it and click Update.", "Download"
         return "", ""
 
     def _message(self, text: str, is_error: bool) -> None:

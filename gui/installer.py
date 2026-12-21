@@ -321,7 +321,8 @@ def uninstall(delete_settings: bool = False) -> tuple[bool, str]:
         return False, f"The service is gone, but some files couldn't be deleted: {exc}"
     if delete_settings:
         settings = config_mod.CONFIG_DIR
-        for name in ("config.json", "config.json.bak", "state.json", "led-players.json", "gui.log"):
+        for name in ("config.json", "config.json.bak", "state.json", "led-players.json", "gui.log",
+                     "app.json"):
             (settings / name).unlink(missing_ok=True)
         try:
             settings.rmdir()

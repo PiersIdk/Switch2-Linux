@@ -47,8 +47,9 @@ Setup copies the app to `~/.local/share/switch2-controllers`, starts a backgroun
 service (`nso-gc.service`) and adds **Switch 2 Controllers** to your app menu. You
 can then delete the AppImage.
 
-**To update,** download the new AppImage, open it and click **Update**. **To
-uninstall,** use the Service page.
+**To update,** download the new AppImage, open it and click **Update**. The app tells
+you when there's a new version, by asking GitHub once a day while it's open; you can
+turn that off on the Service page. **To uninstall,** use the Service page.
 
 ## Everyday use
 

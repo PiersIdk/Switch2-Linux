@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -16,12 +17,13 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from ngc import client, config as config_mod, settings as S
 from ngc.config import Config
 
-from . import installer
+from . import installer, updates
 from .installer import SERVICE, systemctl
 from .sticks import StickListener
 
 POLL_MS = 500
 SERVICE_POLL_MS = 3000
+UPDATE_CHECK_MS = 24 * 3600 * 1000
 
 PRO2, JOYCON_L, JOYCON_R, GAMECUBE, OTHER = "pro2", "joycon-l", "joycon-r", "gamecube", "other"
 JOYCON_PAIR = "joycon-pair"
@@ -185,11 +187,14 @@ class Backend(QObject):
         self.motion_blocked = False         # games may not read motion sensors
         self.checked = False                # the above have been looked up
         self.busy = ""                      # what setup is doing right now
+        self.new_version = ""               # a newer release on GitHub
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         # systemctl polling mustn't wait behind a slow request.
         self._poll_pool = QThreadPool(self)
         self._poll_pool.setMaxThreadCount(1)
+        self._update_timer = QTimer(self, interval=UPDATE_CHECK_MS)
+        self._update_timer.timeout.connect(self.check_updates)
         self.sticks = StickListener(self)
         self._finished.connect(lambda callback, result: callback(result))
         self._progress.connect(self._set_busy)
@@ -204,6 +209,7 @@ class Backend(QObject):
     def close(self) -> None:
         self._timer.stop()
         self._service_timer.stop()
+        self._update_timer.stop()
         self._pool.waitForDone(5000)
         self._poll_pool.waitForDone(5000)
         self.sticks.close()
@@ -285,6 +291,31 @@ class Backend(QObject):
 
     def set_steam(self, on: bool) -> None:
         self.run(lambda: installer.set_steam_scanning(on), lambda ok: self._poll_service())
+
+    def check_updates(self) -> None:
+        """Look for a newer release now, and daily while the app is open."""
+        if not updates.enabled():
+            return
+        self._update_timer.start()
+
+        def done(result) -> None:
+            if isinstance(result, str) and updates.enabled():
+                self.new_version = result
+                self.updated.emit(self.now)
+
+        # Not on a pool: closing the app would wait for a slow connection.
+        job = _Job(updates.latest, lambda result: self._finished.emit(done, result))
+        threading.Thread(target=job.run, name="update-check", daemon=True).start()
+
+    def set_update_check(self, on: bool) -> None:
+        try:
+            updates.set_enabled(on)
+        except OSError as exc:
+            self.message.emit(f"Couldn't save that: {exc}", True)
+        self.new_version = ""
+        self._update_timer.stop()
+        self.check_updates()
+        self.updated.emit(self.now)
 
     def logs(self, done: Callable[[str], None]) -> None:
         self._start(self._poll_pool, service_logs, done)
