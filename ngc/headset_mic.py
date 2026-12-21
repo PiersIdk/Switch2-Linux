@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from .opus import load_opus
+from .pulse import device_properties
 
 logger = logging.getLogger(__name__)
 
@@ -55,12 +56,12 @@ class VirtualMic:
         self.fifo = os.path.join(self._dir, "pcm")
         self.module_id: Optional[str] = None
         self._fd: Optional[int] = None
-        desc = description.replace(" ", "\\ ")
+        props = device_properties(description, "headset", "audio-input-microphone")
         out = subprocess.run(
             ["pactl", "load-module", "module-pipe-source",
              f"source_name={source_name}", f"file={self.fifo}",
              "format=s16le", f"rate={SAMPLE_RATE}", "channels=1",
-             f"source_properties=device.description={desc}"],
+             f"source_properties={props}"],
             capture_output=True, text=True, timeout=5,
         )
         if out.returncode != 0:

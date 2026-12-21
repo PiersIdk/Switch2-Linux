@@ -22,6 +22,7 @@ from typing import Callable, Optional
 
 from . import protocol as P
 from .opus import load_opus
+from .pulse import device_properties
 
 logger = logging.getLogger(__name__)
 
@@ -85,12 +86,12 @@ class VirtualSpeaker:
         # Open our end first (non-blocking) so the sink can open the writer.
         self.fd = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)
         self.module_id: Optional[str] = None
-        desc = description.replace(" ", "\\ ")
+        props = device_properties(description, "headphone", "audio-headphones")
         out = subprocess.run(
             ["pactl", "load-module", "module-pipe-sink",
              f"sink_name={sink_name}", f"file={self.fifo}",
              "format=s16le", f"rate={P.AUDIO_SAMPLE_RATE}", f"channels={P.AUDIO_CHANNELS}",
-             f"sink_properties=device.description={desc}"],
+             f"sink_properties={props}"],
             capture_output=True, text=True, timeout=5,
         )
         if out.returncode != 0:
