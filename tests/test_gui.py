@@ -119,8 +119,8 @@ def test_pair_change_and_remove(running, app, window, monkeypatch):
     mic = _row(page, "pro2_mic")
     assert mic.isEnabled()
     mic.box.click()
-    assert _until(app, lambda: bridge.config.setting("pro2_mic", NEW) is False)
-    assert bridge.config.pro2_mic is True  # only this controller's
+    assert _until(app, lambda: bridge.config.setting("pro2_mic", NEW) is True)
+    assert bridge.config.pro2_mic is False  # only this controller's
 
     gl = page.back_rows[0]
     gl.combo.setCurrentIndex(gl.combo.findData("ZR"))

@@ -86,8 +86,9 @@ class Config:
     # Headphones") that plays through the controller's 3.5 mm jack.
     pro2_headphones: bool = True
     # Pro Controller 2 headset mic: a PipeWire input ("Pro Controller 2
-    # Headset Mic") fed from a headset in the controller's 3.5 mm jack.
-    pro2_mic: bool = True
+    # Headset Mic") fed from a headset in the controller's 3.5 mm jack. Off,
+    # because motion controls work poorly or not at all while it's on.
+    pro2_mic: bool = False
     # Scaled radial stick deadzones, in percent of full tilt (0 = off).
     stick_deadzone_left: int = 0
     stick_deadzone_right: int = 0
@@ -107,6 +108,13 @@ class Config:
     # Legacy single-controller fields (migrated into `controllers` on load).
     controller_mac: Optional[str] = None
     player: int = 1
+    # 0 (not in the file): saved while pro2_mic was on by default.
+    settings_version: int = 1
+
+    @classmethod
+    def _from_json(cls, data: dict) -> "Config":
+        data = {"settings_version": 0, **data}
+        return cls(**{k: data[k] for k in data if k in cls.__dataclass_fields__})
 
     @classmethod
     def _read_json(cls, path: Path) -> dict:
@@ -124,11 +132,11 @@ class Config:
                     except Exception:
                         cfg = cls()
                     else:
-                        cfg = cls(**{k: data[k] for k in data if k in cls.__dataclass_fields__})
+                        cfg = cls._from_json(data)
                 else:
                     cfg = cls()
             else:
-                cfg = cls(**{k: data[k] for k in data if k in cls.__dataclass_fields__})
+                cfg = cls._from_json(data)
         else:
             cfg = cls()
         cfg._migrate()
@@ -138,7 +146,12 @@ class Config:
         return cfg
 
     def _migrate(self) -> None:
-        """Fold a legacy single controller into the controllers list."""
+        """Fold a legacy single controller into the controllers list, and move
+        a config with the old mic default (saved whether or not it was chosen)
+        to the new one. A controller's own mic setting was chosen: it stays."""
+        if self.settings_version < 1:
+            self.pro2_mic = False
+            self.settings_version = 1
         if not self.controllers and self.controller_mac:
             self.controllers = [
                 {"mac": self.controller_mac, "player": self.player, "name": ""}

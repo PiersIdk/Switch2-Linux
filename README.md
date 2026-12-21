@@ -239,7 +239,9 @@ emulator at it:
 - **Dolphin**: `DSUClient.ini` → add `127.0.0.1:26760`, enable in Wii motion
   bindings as needed.
 - **Ryujinx**: set the controller's motion backend to **CemuHook**, host
-  `127.0.0.1`, port `26760`, matching slot.
+  `127.0.0.1`, port `26760`, matching slot. For rumble, turn rumble on and
+  **Use HD Rumble** off, then restart Ryujinx. If the input settings window looks
+  cleared when you reopen it, don't save: it can still have your settings.
 - **Cemu**: add the DSU server in the motion source settings.
 
 ## Joy-Con 2
@@ -309,7 +311,7 @@ jack and the bridge adds two PipeWire devices:
 Turn off `pro2_headphones` or `pro2_mic` (see [Configuration](#configuration)) to
 hide either device.
 
-> **Turn the mic setting off for motion controls.** The mic only comes with the
+> **The mic is off by default; leave it off for motion controls.** The mic only comes with the
 > controller's extended input reports, which carry fewer gyro updates (about 38 a
 > second instead of 133) and sometimes none at all, so games feel a shake but not
 > its direction. With `pro2_mic` off the bridge uses the normal reports, with full
@@ -340,7 +342,7 @@ saved to `~/.config/nso-gc/config.json` for the next start.
 python -m ngc settings                                  # list every setting
 python -m ngc settings set stick_deadzone_left 8        # 8% radial deadzone
 python -m ngc settings set joycon_mouse_speed 150       # faster pointer
-python -m ngc settings set pro2_mic off pro2_headphones off
+python -m ngc settings set pro2_mic on
 python -m ngc settings --mac AA:BB:CC:DD:EE:FF          # one controller's settings
 python -m ngc settings --mac AA:BB:CC:DD:EE:FF set stick_deadzone_left 12
 python -m ngc settings --mac AA:BB:CC:DD:EE:FF set stick_deadzone_left default
@@ -355,7 +357,7 @@ python -m ngc pairing start                             # 60 s pairing window
 | `stick_deadzone_left`    | `0`     | left stick radial deadzone, % of full tilt (0-50) |
 | `stick_deadzone_right`   | `0`     | right stick radial deadzone, % of full tilt (0-50) |
 | `pro2_headphones`        | `true`  | show the Pro Controller 2 headphone output |
-| `pro2_mic`               | `true`  | show the Pro Controller 2 headset mic input |
+| `pro2_mic`               | `false` | show the Pro Controller 2 headset mic input |
 | `joycon_single_sideways` | `true`  | a lone Joy-Con is held sideways (`false`: upright) |
 | `joycon_mouse`           | `true`  | automatic Joy-Con mouse mode |
 | `joycon_mouse_lift_off`  | `1000`  | LOD below which a Joy-Con counts as on a surface |

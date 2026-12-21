@@ -195,24 +195,41 @@ def bridge(monkeypatch):
 
 def test_mic_only_changes_while_connected(bridge):
     with pytest.raises(ValueError, match="connected"):
-        bridge.apply_settings({"pro2_mic": False}, PRO)
-    assert bridge.config.setting("pro2_mic", PRO) is True
+        bridge.apply_settings({"pro2_mic": True}, PRO)
+    assert bridge.config.setting("pro2_mic", PRO) is False
     worker = bridge.workers[0]
     ctrl = FakeCtrl(PRO)
     assert worker.activate(ctrl)
-    assert ctrl.mic_callback and ctrl.enabled == 1  # not enabled twice
+    assert ctrl.mic_callback is None and ctrl.enabled == 1  # not enabled twice
     with pytest.raises(ValueError):
-        bridge.apply_settings({"pro2_mic": False}, LEFT_JC)
-    bridge.apply_settings({"pro2_mic": False}, PRO)
-    assert ctrl.mic_callback is None and not bridge._headset_mics
+        bridge.apply_settings({"pro2_mic": True}, LEFT_JC)
+    bridge.apply_settings({"pro2_mic": True}, PRO)
+    assert ctrl.mic_callback and ctrl.extended and PRO in bridge._headset_mics
     bridge.apply_settings({"pro2_mic": None}, PRO)
-    assert ctrl.mic_callback and PRO in bridge._headset_mics
+    assert ctrl.mic_callback is None and not ctrl.extended and not bridge._headset_mics
+
+
+@pytest.mark.parametrize("saved, shared, own", [
+    ({"pro2_mic": True}, False, True),                         # before 0.1.2
+    ({"pro2_mic": True, "settings_version": 1}, True, True),   # chosen since
+])
+def test_old_mic_default_is_dropped_once(monkeypatch, tmp_path, saved, shared, own):
+    from ngc import config as C
+    for name, file in (("CONFIG_DIR", ""), ("CONFIG_PATH", "c.json"), ("CONFIG_BACKUP", "c.bak")):
+        monkeypatch.setattr(C, name, tmp_path / file)
+    controllers = [{"mac": PRO, "settings": {"pro2_mic": True}}, {"mac": LEFT_JC}]
+    C.CONFIG_PATH.write_text(json.dumps({**saved, "controllers": controllers, "adapter_mac": "x"}))
+    cfg = C.Config.load()
+    assert (cfg.setting("pro2_mic", LEFT_JC), cfg.setting("pro2_mic", PRO)) == (shared, own)
+    cfg.pro2_mic = True
+    cfg.save()
+    assert C.Config.load().pro2_mic is True
 
 
 def test_headphones_toggle_live(bridge):
     ctrl = FakeCtrl(PRO)
     assert bridge.workers[0].activate(ctrl)
-    bridge.apply_settings({"pro2_headphones": False})
+    bridge.apply_settings({"pro2_mic": True, "pro2_headphones": False})
     assert not bridge._headphones and bridge._headset_mics
     bridge.apply_settings({"pro2_headphones": True})
     assert PRO in bridge._headphones and ctrl.enabled == 2
