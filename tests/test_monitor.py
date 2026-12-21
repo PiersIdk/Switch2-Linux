@@ -34,7 +34,7 @@ def test_sends_sticks_before_the_deadzone_and_expires(tmp_path):
     report.left_stick_raw, report.right_stick_raw = (2400, 2000), (2000, 1500)
     left, right, _, _ = ctrl.calibrated_input(report)
     assert left == (0.0, 0.0)
-    assert SAMPLE.unpack(sock.recv(64)) == pytest.approx((0, 0.4, 0.0, 0.0, -0.5))
+    assert SAMPLE.unpack(sock.recv(64)) == pytest.approx((0, 0.4, 0.0, 0.0, -0.5, 0, 0))
 
     for _ in range(50):  # reports come far faster than the preview needs
         ctrl.calibrated_input(report)
@@ -54,9 +54,24 @@ def test_both_halves_of_a_pair(tmp_path):
     monitor.handle_request(json.dumps({"controller": f"{MAC}+{other}", "socket": path}).encode(), 9.0)
     monitor.sender_for(MAC, 10.0)((0.5, 0.0), (0.0, 0.0))
     monitor.sender_for(other, 10.0)((0.0, 0.0), (0.0, 1.0))  # not held back by the first
-    assert SAMPLE.unpack(sock.recv(64)) == (0, 0.5, 0.0, 0.0, 0.0)
-    assert SAMPLE.unpack(sock.recv(64)) == (1, 0.0, 0.0, 0.0, 1.0)
+    assert SAMPLE.unpack(sock.recv(64)) == (0, 0.5, 0.0, 0.0, 0.0, 0, 0)
+    assert SAMPLE.unpack(sock.recv(64)) == (1, 0.0, 0.0, 0.0, 1.0, 0, 0)
     sock.close()
+
+
+def test_analog_triggers():
+    seen = []
+    ctrl = SwitchController(MAC, "00:00:00:00:00:00")  # a GameCube pad until identified
+    assert ctrl.has_analog_triggers
+    ctrl.trigger_neutral = (30, 30)
+    ctrl.stick_monitor = lambda left, right, lt, rt: seen.append((lt, rt))
+    report = P.InputReport.parse(bytes(63))
+    for raw, buttons in ((30, 0), (130, 0), (130, P.SWITCH_BUTTONS["L"])):
+        report.left_trigger_raw, report.right_trigger_raw, report.buttons = raw, 30, buttons
+        assert ctrl.calibrated_input(report)[2:] == seen[-1]
+    (rest, _), (half, _), (click, _) = seen
+    assert rest == 0 and 0 < half < 255 and click == 255
+    assert {right for _, right in seen} == {0}
 
 
 def test_bad_requests():

@@ -11,8 +11,8 @@ import tempfile
 import time
 from typing import Callable, Optional
 
-from PySide6.QtCore import QObject, QPointF, QSize, QSocketNotifier, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter, QPalette, QPen
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, QSocketNotifier, Qt, QTimer, Signal
+from PySide6.QtGui import QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from ngc import client
@@ -48,6 +48,7 @@ class StickListener(QObject):
     receives them."""
 
     moved = Signal(str, object, object)   # MAC, left (x, y), right (x, y)
+    pulled = Signal(str, int, int)        # MAC, left trigger, right trigger (0-255)
 
     def __init__(self, parent: QObject) -> None:
         super().__init__(parent)
@@ -95,12 +96,13 @@ class StickListener(QObject):
             except OSError:
                 break
             if len(data) == SAMPLE.size:
-                index, lx, ly, rx, ry = SAMPLE.unpack(data)
-                latest[index] = (lx, ly), (rx, ry)
+                index, lx, ly, rx, ry, lt, rt = SAMPLE.unpack(data)
+                latest[index] = (lx, ly), (rx, ry), lt, rt
         macs = self._mac.split("+")
-        for index, (left, right) in latest.items():
+        for index, (left, right, lt, rt) in latest.items():
             if index < len(macs):
                 self.moved.emit(macs[index], left, right)
+                self.pulled.emit(macs[index], lt, rt)
 
     def _shut(self) -> None:
         if self._sock is not None:
@@ -170,17 +172,44 @@ class StickDial(QWidget):
         p.drawEllipse(at(self.output), 4, 4)
 
 
+class TriggerBar(QWidget):
+    """How far an analog trigger is pulled, as games see it."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.setAccessibleName(name)
+        self.setFixedSize(StickDial.SIZE - 18, 10)   # as wide as the dial's circle
+        self.value: Optional[int] = None   # 0-255; None while it's off
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        colors = self.palette()
+        area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        shape = QPainterPath()
+        shape.addRoundedRect(area, area.height() / 2, area.height() / 2)
+        if self.value:
+            p.save()
+            p.setClipPath(shape)
+            p.fillRect(QRectF(area.x(), area.y(), area.width() * self.value / 255, area.height()),
+                       colors.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight))
+            p.restore()
+        p.setPen(QPen(colors.color(QPalette.ColorRole.PlaceholderText), 1.3))
+        p.drawPath(shape)
+
+
 class StickPreview(QWidget):
     """One dial per stick. ``sticks`` maps "left" / "right" to a function
     giving that stick's deadzone in percent (the slider's, so dragging it
-    shows straight away); ``apply`` takes new deadzones by stick."""
+    shows straight away); ``apply`` takes new deadzones by stick. ``triggers``
+    adds a bar for each analog trigger."""
 
     READY_S = 2.0
     MEASURE_S = 5.0
 
     def __init__(self, listener: StickListener, mac: str,
                  sticks: dict[str, Callable[[], int]],
-                 apply: Callable[[dict[str, int]], None]) -> None:
+                 apply: Callable[[dict[str, int]], None], triggers: bool = False) -> None:
         super().__init__()
         self._apply = apply
         self._started = 0.0
@@ -194,6 +223,8 @@ class StickPreview(QWidget):
         self.sideways = False   # a single Joy-Con held sideways: show it that way up
         self.dials: dict[str, StickDial] = {}
         self.texts = {}
+        self.bars: dict[str, TriggerBar] = {}
+        self.bar_texts = {}
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         line = QHBoxLayout()
@@ -208,6 +239,12 @@ class StickPreview(QWidget):
             column.setSpacing(4)
             column.addWidget(dial, 0, Qt.AlignmentFlag.AlignHCenter)
             column.addWidget(text, 0, Qt.AlignmentFlag.AlignHCenter)
+            if triggers:
+                bar = self.bars[side] = TriggerBar(f"{side.capitalize()} trigger")
+                text = self.bar_texts[side] = label("", "help")
+                column.addSpacing(8)
+                column.addWidget(bar, 0, Qt.AlignmentFlag.AlignHCenter)
+                column.addWidget(text, 0, Qt.AlignmentFlag.AlignHCenter)
             column.addStretch()
             line.addLayout(column)
         line.addStretch()
@@ -223,6 +260,8 @@ class StickPreview(QWidget):
         line.addStretch()
         box.addLayout(line)
         listener.moved.connect(self._moved)
+        if triggers:
+            listener.pulled.connect(self._pulled)
         self.set_connected(False)
 
     # Calibrating --------------------------------------------------------
@@ -273,6 +312,8 @@ class StickPreview(QWidget):
         if not on:
             for dial in self.dials.values():
                 dial.position = None
+            for bar in self.bars.values():
+                bar.value = None
         self.redraw()
 
     def _moved(self, mac: str, left, right) -> None:
@@ -287,7 +328,17 @@ class StickPreview(QWidget):
                     self._samples[side].append(position)
         self.redraw()
 
+    def _pulled(self, mac: str, left: int, right: int) -> None:
+        if mac == self._macs["left"]:
+            self.bars["left"].value, self.bars["right"].value = left, right
+            self.redraw()
+
     def redraw(self, *_args) -> None:
+        for side, bar in self.bars.items():
+            name = side[0].upper()
+            self.bar_texts[side].setText(
+                name if bar.value is None else f"{name}: {round(bar.value / 2.55)}%")
+            bar.update()
         for side, dial in self.dials.items():
             dial.deadzone = self._deadzones[side]() / 100.0
             name = side.capitalize()

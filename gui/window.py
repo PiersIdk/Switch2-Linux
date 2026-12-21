@@ -17,7 +17,7 @@ from ngc.back_buttons import ASSIGNABLE, BACK_BUTTONS
 from ngc.config import Config
 
 from . import installer
-from .backend import JOYCON_L, JOYCON_PAIR, JOYCON_R, PRO2, Backend, Controller, Snapshot
+from .backend import GAMECUBE, JOYCON_L, JOYCON_PAIR, JOYCON_R, PRO2, Backend, Controller, Snapshot
 from .sticks import StickPreview
 from .theme import Glass
 from .widgets import Card, CheckBox, Row, label, setting_row
@@ -164,13 +164,14 @@ class ControllerPage(Page):
             card = self.settings_card(backend, "Sticks", ["stick_deadzone_left"], left.mac)
             self.rows.append(card.add(setting_row(backend, "stick_deadzone_right", right.mac)))
         else:
-            card = self.settings_card(backend, "Sticks", STICKS.get(
+            card = self.settings_card(backend, "Sticks and triggers" if c.kind == GAMECUBE else "Sticks", STICKS.get(
                 c.kind, ["stick_deadzone_left", "stick_deadzone_right"]), c.mac)
         sliders = {row.key.rsplit("_", 1)[1]: row for row in self.rows}
         self.preview = StickPreview(backend.sticks, c.mac,
                                     {side: row.value for side, row in sliders.items()},
                                     lambda found: [sliders[side].spin.setValue(value)
-                                                   for side, value in found.items()])
+                                                   for side, value in found.items()],
+                                    triggers=c.kind == GAMECUBE)
         for row in sliders.values():
             row.spin.valueChanged.connect(self.preview.redraw)
         card.box.insertWidget(1, self.preview)

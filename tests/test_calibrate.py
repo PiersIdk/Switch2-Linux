@@ -27,6 +27,7 @@ def test_not_at_rest(samples, problem):
 
 class _Listener(QObject):
     moved = Signal(str, object, object)
+    pulled = Signal(str, int, int)
 
 
 def test_dials_stay_put_as_the_numbers_get_longer():
@@ -52,3 +53,18 @@ def test_dials_stay_put_as_the_numbers_get_longer():
         preview.close()
     finally:
         app.setFont(normal)
+
+
+def test_trigger_bars():
+    app = QApplication.instance() or QApplication([])  # noqa: F841 (kept alive)
+    listener, sticks = _Listener(), {"left": lambda: 0, "right": lambda: 0}
+    assert not StickPreview(listener, "M", sticks, None).bars
+    preview = StickPreview(listener, "M", sticks, None, triggers=True)
+    preview.set_connected(True)
+    listener.pulled.emit("other", 9, 9)
+    assert preview.bars["left"].value is None and preview.bar_texts["left"].text() == "L"
+    listener.pulled.emit("M", 128, 255)
+    assert [t.text() for t in preview.bar_texts.values()] == ["L: 50%", "R: 100%"]
+    preview.grab()
+    preview.set_connected(False)
+    assert preview.bars["right"].value is None
