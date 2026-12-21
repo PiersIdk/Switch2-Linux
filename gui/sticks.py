@@ -192,6 +192,9 @@ class StickPreview(QWidget):
         for side in sticks:
             dial = self.dials[side] = StickDial(f"{side.capitalize()} stick position")
             text = self.texts[side] = label("", "help")
+            text.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            # Room for the longest text, so the dials don't shift as it changes.
+            text.setFixedWidth(text.fontMetrics().horizontalAdvance("Right: 100% → 100%") + 8)
             column = QVBoxLayout()
             column.setSpacing(4)
             column.addWidget(dial, 0, Qt.AlignmentFlag.AlignHCenter)
