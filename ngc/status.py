@@ -54,6 +54,9 @@ class BridgeState:
     # how many seconds it has left.
     pairing: bool = False
     pairing_left_s: float = 0.0
+    # User settings (see settings.py) and the last settings request's outcome.
+    settings: dict = field(default_factory=dict)
+    settings_result: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)

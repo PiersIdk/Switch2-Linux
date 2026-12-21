@@ -83,6 +83,12 @@ class Config:
     # Pro Controller 2 headphone output: a PipeWire output ("Pro Controller 2
     # Headphones") that plays through the controller's 3.5 mm jack.
     pro2_headphones: bool = True
+    # Pro Controller 2 headset mic: a PipeWire input ("Pro Controller 2
+    # Headset Mic") fed from a headset in the controller's 3.5 mm jack.
+    pro2_mic: bool = True
+    # Scaled radial stick deadzones, in percent of full tilt (0 = off).
+    stick_deadzone_left: int = 0
+    stick_deadzone_right: int = 0
     # A lone Joy-Con (partner not connected) becomes a sideways pad.
     joycon_single_sideways: bool = True
     # A Joy-Con resting on a surface becomes a mouse (optical sensor).

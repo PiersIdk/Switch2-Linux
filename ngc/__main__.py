@@ -4,6 +4,9 @@
     python -m ngc run      # run the bridge (virtual gamepad + auto-reconnect)
     python -m ngc          # run; if unconfigured, pair first
     python -m ngc joycons split|join   # separate / rejoin a connected Joy-Con pair
+    python -m ngc settings [get KEY | set KEY VALUE ...]   # show / change settings
+    python -m ngc backbutton assign|set|clear ...          # Pro Controller 2 GL / GR
+    python -m ngc pairing start|stop   # open / close the bridge's pairing window
 """
 
 from __future__ import annotations
@@ -177,6 +180,166 @@ def _headset(cfg: Config, action: str | None) -> int:
     return 0
 
 
+_STATE_FRESH_S = 8.0
+
+
+def _bridge_running() -> bool:
+    """Whether a bridge is publishing state.json right now."""
+    state = _read_state_dict()
+    return bool(state) and time.time() - float(state.get("updated_at") or 0) < _STATE_FRESH_S
+
+
+def _read_state_dict() -> dict:
+    import json
+
+    from .status import STATE_PATH
+
+    try:
+        return json.loads(STATE_PATH.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _send_request(path, payload: str, timeout: float = 3.0) -> bool:
+    """Leave a request for the running bridge and wait until it takes it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(payload)
+    tmp.replace(path)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not path.exists():
+            return True
+        time.sleep(0.1)
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    return False
+
+
+def _settings(cfg: Config, rest: list[str]) -> int:
+    """Show or change settings. With the bridge running the change goes
+    through it (applied live); otherwise config.json is edited directly."""
+    import json
+
+    from . import settings as S
+
+    action = rest[0] if rest else "show"
+    if action == "show":
+        values = S.current(cfg)
+        if _bridge_running():
+            values.update(_read_state_dict().get("settings") or {})
+        for key, setting in S.SETTINGS.items():
+            value = values[key]
+            shown = ("on" if value else "off") if setting.kind is bool else value
+            print(f"{key:24} {shown!s:>6}   {setting.label}")
+        return 0
+    if action == "get" and len(rest) == 2:
+        if rest[1] not in S.SETTINGS:
+            print(f"Unknown setting {rest[1]!r}. Run `ngc settings` to list them.")
+            return 1
+        print(S.current(cfg)[rest[1]])
+        return 0
+    if action == "set" and len(rest) >= 3 and len(rest) % 2 == 1:
+        try:
+            changes = S.validate(dict(zip(rest[1::2], rest[2::2])))
+        except ValueError as exc:
+            print(f"Not changed: {exc}")
+            return 1
+        if _bridge_running():
+            if not _send_request(S.SETTINGS_REQUEST_PATH, json.dumps(changes)):
+                print("The controller service didn't respond; nothing changed.")
+                return 1
+            time.sleep(0.3)
+            print(_read_state_dict().get("settings_result") or "Saved.")
+            return 0
+        for key, value in changes.items():
+            setattr(cfg, key, value)
+        cfg.save()
+        print("Saved. The controller service isn't running; it'll use these when it starts.")
+        return 0
+    print("Usage: ngc settings [show | get KEY | set KEY VALUE [KEY VALUE ...]]")
+    return 1
+
+
+def _backbutton(cfg: Config, rest: list[str]) -> int:
+    """Pro Controller 2 GL / GR: assign by pressing (`assign GL`), directly
+    (`set GL A`), or clear (`clear [GL|GR]`); `show` lists assignments."""
+    from .back_buttons import ASSIGNABLE, BACK_BUTTONS, CAPTURE_S
+    from .bridge import BACK_BUTTON_REQUEST_PATH
+
+    usage = ("Usage: ngc backbutton show | assign GL|GR | set GL|GR BUTTON | clear [GL|GR]\n"
+             f"  BUTTON is one of: {' '.join(ASSIGNABLE)}")
+    rest = [r.upper() if i else r.lower() for i, r in enumerate(rest)]
+    action = rest[0] if rest else "show"
+    backs = rest[1:]
+    if action == "show":
+        current = cfg.pro2_back_buttons or {}
+        for back in BACK_BUTTONS:
+            print(f"{back}: {current.get(back, 'paddle (not assigned)')}")
+        return 0
+    valid = (
+        (action == "assign" and len(backs) == 1 and backs[0] in BACK_BUTTONS)
+        or (action == "set" and len(backs) == 2 and backs[0] in BACK_BUTTONS and backs[1] in ASSIGNABLE)
+        or (action == "clear" and len(backs) <= 1 and all(b in BACK_BUTTONS for b in backs))
+    )
+    if not valid:
+        print(usage)
+        return 1
+    request = " ".join([action, *backs])
+    if not _bridge_running():
+        if action == "assign":
+            print("The controller service isn't running. Start it, or use `set` instead.")
+            return 1
+        current = dict(cfg.pro2_back_buttons or {})
+        if action == "set":
+            current[backs[0]] = backs[1]
+        else:
+            for back in backs or BACK_BUTTONS:
+                current.pop(back, None)
+        cfg.pro2_back_buttons = current
+        cfg.save()
+        print("Saved.")
+        return 0
+    if not _send_request(BACK_BUTTON_REQUEST_PATH, request):
+        print("The controller service didn't respond; nothing changed.")
+        return 1
+    if action == "assign":
+        print(f"Press the button {backs[0]} should act as on a Pro Controller 2 "
+              f"within {CAPTURE_S:.0f} seconds (press {backs[0]} to cancel)...")
+        deadline = time.monotonic() + CAPTURE_S + 2.0
+        time.sleep(0.3)
+        while time.monotonic() < deadline:
+            if _read_state_dict().get("back_button_capture") != backs[0]:
+                break
+            time.sleep(0.1)
+    else:
+        time.sleep(0.3)
+    print(_read_state_dict().get("back_button_result") or "Done.")
+    return 0
+
+
+def _pairing(rest: list[str]) -> int:
+    """Open (60 s) or close the running bridge's pairing window, during which
+    any Switch 2 controller held in SYNC is saved and connected."""
+    from .bridge import PAIR_REQUEST_PATH
+
+    action = rest[0].lower() if rest else ""
+    if action not in ("start", "stop") or len(rest) != 1:
+        print("Usage: ngc pairing start|stop")
+        return 1
+    if not _bridge_running():
+        print("The controller service isn't running. Start it first, or use `ngc pair`.")
+        return 1
+    if not _send_request(PAIR_REQUEST_PATH, action):
+        print("The controller service didn't respond.")
+        return 1
+    print("Pairing window open: hold SYNC on the controller." if action == "start"
+          else "Pairing window closed.")
+    return 0
+
+
 def _run(cfg: Config) -> int:
     from .bridge import Bridge
 
@@ -202,9 +365,10 @@ def _run(cfg: Config) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="ngc", description="Switch 2 controller bridge (GameCube / Pro Controller 2 / Joy-Con 2)")
     parser.add_argument("command", nargs="?", default="run",
-                        choices=["run", "pair", "rebond", "list", "remove", "swap", "joycons", "headset"])
-    parser.add_argument("action", nargs="?", choices=["split", "join", "on", "off", "toggle", "status"],
-                        help="joycons: split|join")
+                        choices=["run", "pair", "rebond", "list", "remove", "swap", "joycons", "headset",
+                                 "settings", "backbutton", "pairing"])
+    parser.add_argument("rest", nargs="*", metavar="ARG",
+                        help="joycons: split|join; settings / backbutton / pairing: see --help above")
     parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument("--timeout", type=float, default=30.0, help="pairing scan timeout")
     parser.add_argument("--mac", help="controller MAC (for remove)")
@@ -235,10 +399,19 @@ def main(argv=None) -> int:
         return _list(cfg)
 
     if args.command == "joycons":
-        return _joycons(args.action)
+        return _joycons(args.rest[0] if args.rest else None)
 
     if args.command == "headset":
-        return _headset(cfg, args.action)
+        return _headset(cfg, args.rest[0] if args.rest else None)
+
+    if args.command == "settings":
+        return _settings(cfg, args.rest)
+
+    if args.command == "backbutton":
+        return _backbutton(cfg, args.rest)
+
+    if args.command == "pairing":
+        return _pairing(args.rest)
 
     if not cfg.entries():
         print("No controller configured; scanning for one in pairing mode first.")

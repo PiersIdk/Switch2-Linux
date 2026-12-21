@@ -263,7 +263,8 @@ jack and the bridge adds two PipeWire devices:
 Headphones, mic and **motion controls all work at the same time**: the bridge
 always uses the controller's extended input reports, which carry buttons,
 sticks, motion, battery and mic together, and streams headphone audio
-alongside. Set `pro2_headphones` to `false` to skip the headphone output.
+alongside. Turn off `pro2_headphones` or `pro2_mic` (see
+[Configuration](#configuration)) to hide either device.
 
 > **Drawback: fewer motion updates.** Getting the mic and motion at the same
 > time means using those extended reports, and they carry gyro far less often:
@@ -276,16 +277,40 @@ sniffed from a console) are in [docs/headset-audio.md](docs/headset-audio.md).
 
 ## Configuration
 
-Settings live in `~/.config/nso-gc/config.json`. Restart the service after
-editing it (`systemctl --user restart nso-gc.service`).
+Change settings with `ngc settings`. While the service is running, changes
+go through it and apply straight away, with no restart. Otherwise they're
+saved to `~/.config/nso-gc/config.json` for the next start.
+
+```bash
+python -m ngc settings                                  # list every setting
+python -m ngc settings set stick_deadzone_left 8        # 8% radial deadzone
+python -m ngc settings set pro2_mic off pro2_headphones off
+python -m ngc backbutton set GL A                       # GL acts as A
+python -m ngc backbutton assign GR                      # press the button GR should copy
+python -m ngc backbutton clear                          # both back to paddles
+python -m ngc pairing start                             # 60 s pairing window
+```
 
 | Key                      | Default | What it does |
 | ------------------------ | ------- | ------------ |
-| `pro2_headphones`        | `true`  | Pro Controller 2 headphone output |
+| `stick_deadzone_left`    | `0`     | left stick radial deadzone, % of full tilt (0-50) |
+| `stick_deadzone_right`   | `0`     | right stick radial deadzone, % of full tilt (0-50) |
+| `pro2_headphones`        | `true`  | show the Pro Controller 2 headphone output |
+| `pro2_mic`               | `true`  | show the Pro Controller 2 headset mic input |
 | `joycon_single_sideways` | `true`  | a lone Joy-Con becomes a sideways pad |
 | `joycon_mouse`           | `true`  | automatic Joy-Con mouse mode |
 | `joycon_mouse_lift_off`  | `1000`  | LOD below which a Joy-Con counts as on a surface |
+| `enable_rumble`          | `true`  | rumble (applies when a controller next connects) |
 | `idle_sleep_s`           | `300`   | sleep a pad after this many idle seconds (0 = never) |
+
+Turning `pro2_mic` or `pro2_headphones` off removes that PipeWire device, so
+the desktop never switches to it automatically. Use this if you'd rather use
+another headset.
+
+GUIs talk to the running service the same way: write a JSON object of
+changes to `~/.config/nso-gc/settings-request`, and read the current values
+and the outcome from `settings` / `settings_result` in
+`~/.config/nso-gc/state.json` (see `ngc/settings.py`).
 
 ## Rumble notes
 

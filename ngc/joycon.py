@@ -209,6 +209,23 @@ class JoyConPair:
             self.gamepad.rumble_cb = self._on_rumble
             self._emit()
 
+    def set_options(self, *, mouse: bool, lift_off: int, sideways: bool) -> None:
+        """Apply changed settings while connected (see Bridge.apply_settings).
+        Turning mouse mode off hands a Joy-Con resting on a surface straight
+        back to the pad; changing sideways re-registers a lone Joy-Con's pad."""
+        with self._lock:
+            self.lift_off = lift_off
+            if self.mouse_enabled and not mouse:
+                for half in self._halves.values():
+                    half.surface = SurfaceSwitch()
+                for m in self._mice.values():
+                    m.release()
+            self.mouse_enabled = mouse
+            relayout = sideways != self.sideways
+            self.sideways = sideways
+        if relayout:
+            self.sync_device()
+
     def detach(self, ctrl: "SwitchController", relayout: bool = True) -> None:
         side = side_of(ctrl.product_id)
         with self._lock:

@@ -21,6 +21,7 @@ from typing import Callable, Optional
 from . import att
 from . import protocol as P
 from .imu_bias import GyroBias
+from .settings import radial_deadzone
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,9 @@ class SwitchController:
         self.left_calib: Optional[P.StickCalibration] = None
         self.right_calib: Optional[P.StickCalibration] = None
         self.trigger_neutral = (P.GC_TRIGGER_DEFAULT_NEUTRAL, P.GC_TRIGGER_DEFAULT_NEUTRAL)
+        # Left / right radial deadzones as 0..1 of full tilt (set by the bridge
+        # from config's stick_deadzone_* and updated live, see settings.py).
+        self.stick_deadzones: tuple[float, float] = (0.0, 0.0)
         self.battery_mv: Optional[int] = None
         # Latest extras from the normal report (see InputReport): battery
         # current (raw, sign/scale unconfirmed), temperature, magnetometer.
@@ -281,8 +285,9 @@ class SwitchController:
         if handle == self.h_input:
             if self.extended:
                 report = P.parse_extended_report(data)
-                if self.mic_callback is not None:
-                    self.mic_callback(data)
+                mic = self.mic_callback  # may be cleared live (pro2_mic off)
+                if mic is not None:
+                    mic(data)
                 if report.accel_fresh:
                     self._ext_accel = report.accel
                 if report.gyro_fresh:
@@ -597,6 +602,9 @@ class SwitchController:
         """Return (left_xy, right_xy floats, lt, rt 0-255) from a report."""
         lx, ly = self.left_calib.apply(report.left_stick_raw) if self.left_calib else (0.0, 0.0)
         rx, ry = self.right_calib.apply(report.right_stick_raw) if self.right_calib else (0.0, 0.0)
+        dz_left, dz_right = self.stick_deadzones
+        lx, ly = radial_deadzone(lx, ly, dz_left)
+        rx, ry = radial_deadzone(rx, ry, dz_right)
         if self.has_analog_triggers:
             lt = P.normalize_trigger(report.left_trigger_raw, self.trigger_neutral[0])
             rt = P.normalize_trigger(report.right_trigger_raw, self.trigger_neutral[1])

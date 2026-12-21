@@ -34,6 +34,8 @@ from .gamepad import JOYCON_PAIR_BUTTON_MAP, SwitchGamepad
 from .imu_frame import to_dsu, upright
 from .joycon import JoyConPair
 from .scanner import _parse_manufacturer
+from . import settings as settings_mod
+from .settings import SETTINGS_REQUEST_PATH
 from .motion_evdev import MotionEvdev
 from .status import BridgeState, ControllerState, clear_state, write_state
 
@@ -52,6 +54,20 @@ BACK_BUTTON_REQUEST_PATH = CONFIG_DIR / "backbutton-request"
 # saved yet (advertising in pairing mode, Sync held), saves and bonds them.
 PAIR_REQUEST_PATH = CONFIG_DIR / "pair-request"
 _PAIRING_WINDOW_S = 60.0
+
+
+def stick_deadzones(config) -> tuple[float, float]:
+    """Config's stick deadzone percentages as 0..1 fractions (left, right)."""
+    return (max(0, min(50, int(config.stick_deadzone_left))) / 100.0,
+            max(0, min(50, int(config.stick_deadzone_right))) / 100.0)
+
+
+def _free_number(used) -> int:
+    """Lowest positive number not in `used` (names virtual audio devices)."""
+    n = 1
+    while n in used:
+        n += 1
+    return n
 
 
 def _stick_to_dsu(value: float) -> int:
@@ -779,9 +795,10 @@ class _Worker:
             self.player = player
             self.slot = max(0, min(3, player - 1))
             ctrl.initialize(player=player)
+            ctrl.stick_deadzones = stick_deadzones(self.config)
             self._led_player = player
             self.product_id = ctrl.product_id
-            if ctrl.extended and self.hub.bridge is not None:
+            if ctrl.extended and self.hub.bridge is not None and self.config.pro2_mic:
                 mic = self.hub.bridge.headset_mic_for(self.entry.mac)
                 if mic is not None:
                     ctrl.mic_callback = mic.feed
@@ -962,6 +979,10 @@ class Bridge:
         self._headset_mics: dict = {}
         # Pro Controller 2 headphone outputs by MAC: (HeadphoneStream, VirtualSpeaker).
         self._headphones: dict = {}
+        self._mic_numbers: dict[str, int] = {}
+        self._headphone_numbers: dict[str, int] = {}
+        # Last settings request's outcome, for GUIs (see settings.py).
+        self.settings_result: str = ""
         self._players: dict[object, int] = {}
         self._players_lock = threading.Lock()
         self._extra_dsu_slots: set[int] = set()
@@ -1042,7 +1063,7 @@ class Bridge:
             if mac in self._headset_mics:
                 return self._headset_mics[mac][0]
             try:
-                n = len(self._headset_mics) + 1
+                n = _free_number(self._mic_numbers.values())
                 name = "Pro Controller 2 Headset Mic" + (f" {n}" if n > 1 else "")
                 virtual = VirtualMic(f"switch2_headset_mic_{n}", name)
                 mic = HeadsetMic(virtual)
@@ -1050,7 +1071,17 @@ class Bridge:
                 logger.warning("headset mic unavailable: %s", exc)
                 return None
             self._headset_mics[mac] = (mic, virtual)
+            self._mic_numbers[mac] = n
             return mic
+
+    def close_headset_mic(self, mac: str) -> None:
+        """Remove this Pro Controller 2's virtual microphone (see pro2_mic)."""
+        with self._joycon_pair_lock:
+            entry = self._headset_mics.pop(mac, None)
+            self._mic_numbers.pop(mac, None)
+        if entry is not None:
+            entry[0].close()
+            entry[1].close()
 
     def headphones_for(self, mac: str):
         """The stream feeding this Pro Controller 2's headphone jack from its
@@ -1063,7 +1094,7 @@ class Bridge:
             if mac in self._headphones:
                 return self._headphones[mac][0]
             try:
-                n = len(self._headphones) + 1
+                n = _free_number(self._headphone_numbers.values())
                 name = "Pro Controller 2 Headphones" + (f" {n}" if n > 1 else "")
                 speaker = VirtualSpeaker(f"switch2_headphones_{n}", name)
                 stream = HeadphoneStream(speaker)
@@ -1071,7 +1102,18 @@ class Bridge:
                 logger.warning("headphone output unavailable: %s", exc)
                 return None
             self._headphones[mac] = (stream, speaker)
+            self._headphone_numbers[mac] = n
             return stream
+
+    def close_headphones(self, mac: str) -> None:
+        """Remove this Pro Controller 2's virtual speaker (see pro2_headphones)."""
+        with self._joycon_pair_lock:
+            entry = self._headphones.pop(mac, None)
+            self._headphone_numbers.pop(mac, None)
+        if entry is not None:
+            entry[0].detach()
+            entry[0].close()
+            entry[1].close()
 
     def detach_headphones(self, mac: str) -> None:
         entry = self._headphones.get(mac)
@@ -1102,6 +1144,81 @@ class Bridge:
                 self.back_buttons.tick(time.monotonic())
             except Exception as exc:  # noqa: BLE001
                 logger.warning("back button request failed: %s", exc)
+            self._check_settings_request()
+
+    def _check_settings_request(self) -> None:
+        """Pick up a settings change (a JSON object) from a GUI or
+        `ngc settings set` and apply it."""
+        try:
+            raw = SETTINGS_REQUEST_PATH.read_text()
+            SETTINGS_REQUEST_PATH.unlink()
+        except OSError:
+            return
+        try:
+            changes = settings_mod.validate(json.loads(raw))
+        except (ValueError, json.JSONDecodeError) as exc:
+            self.settings_result = f"Not changed: {exc}"
+            logger.warning("settings request rejected: %s", exc)
+        else:
+            try:
+                self.apply_settings(changes)
+                self.settings_result = "Saved."
+            except Exception as exc:  # noqa: BLE001
+                self.settings_result = f"Couldn't apply: {exc}"
+                logger.warning("settings apply failed: %s", exc)
+        self._publish_state()
+
+    def apply_settings(self, changes: dict) -> None:
+        """Save validated settings and put them into effect on connected
+        controllers without a restart."""
+        if not changes:
+            return
+        before = settings_mod.current(self.config)
+        for key, value in changes.items():
+            setattr(self.config, key, value)
+        self.config.save()
+        changed = {k for k in changes if before.get(k) != changes[k]}
+        if changed:
+            logger.info("settings changed: %s", ", ".join(
+                f"{k}={changes[k]}" for k in sorted(changed)))
+
+        if changed & {"stick_deadzone_left", "stick_deadzone_right"}:
+            zones = stick_deadzones(self.config)
+            for worker in self.workers:
+                if worker.controller is not None:
+                    worker.controller.stick_deadzones = zones
+
+        if changed & {"joycon_mouse", "joycon_mouse_lift_off", "joycon_single_sideways"}:
+            with self._joycon_pair_lock:
+                pairs = list(self._joycon_pairs.values())
+            for pair in pairs:
+                pair.set_options(
+                    mouse=self.config.joycon_mouse,
+                    lift_off=self.config.joycon_mouse_lift_off,
+                    sideways=self.config.joycon_single_sideways,
+                )
+
+        if "pro2_mic" in changed:
+            for worker in self.workers:
+                ctrl = worker.controller
+                if self.config.pro2_mic:
+                    if ctrl is not None and ctrl.extended and worker.is_connected():
+                        mic = self.headset_mic_for(worker.entry.mac)
+                        if mic is not None:
+                            ctrl.mic_callback = mic.feed
+                else:
+                    if ctrl is not None:
+                        ctrl.mic_callback = None
+                    self.close_headset_mic(worker.entry.mac)
+
+        if "pro2_headphones" in changed:
+            for worker in self.workers:
+                ctrl = worker.controller
+                if self.config.pro2_headphones:
+                    if ctrl is not None and worker.is_connected():
+                        worker._start_headphones(ctrl)
+                else:
+                    self.close_headphones(worker.entry.mac)
 
     def _check_joycon_request(self) -> None:
         """Pick up a split/join written by `python -m ngc joycons ...`."""
@@ -1225,6 +1342,8 @@ class Bridge:
                     back_button_capture=self.back_buttons.capturing,
                     back_button_result=self.back_buttons.result,
                     pairing=self.hub.pairing(),
+                    settings=settings_mod.current(self.config),
+                    settings_result=self.settings_result,
                     pairing_left_s=round(max(0.0, self.hub.pairing_until - time.monotonic()), 1),
                 )
             )

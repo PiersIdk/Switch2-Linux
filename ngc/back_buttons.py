@@ -5,7 +5,8 @@ gamepad.PRO2_BUTTON_MAP). Assigned, the bridge presses the chosen button
 instead - so it works the same in games, Steam and the TV launcher - and the
 paddle key itself stays up.
 
-Assigning is done by pressing the button: a request ("assign GL", "assign GR",
+A request "set GL A" assigns directly. Otherwise assigning is done by
+pressing the button: a request ("assign GL", "assign GR",
 "clear GL", "clear GR" or "clear" for both, written to BACK_BUTTON_REQUEST_PATH by e.g. the TV launcher) arms
 a capture, and the next button pressed on any Pro Controller 2 within
 CAPTURE_S becomes the assignment. Pressing the back button being assigned
@@ -72,6 +73,16 @@ class BackButtons:
                 self.result = (f"{which[0]} cleared." if len(which) == 1
                                else "Back buttons cleared.")
             logger.info("back buttons cleared: %s", ", ".join(which))
+        elif (len(parts) == 3 and parts[0] == "set" and parts[1] in BACK_BUTTONS
+              and parts[2] in ASSIGNABLE):
+            # Assign directly (a GUI's drop-down) instead of by pressing.
+            back, target = parts[1], parts[2]
+            with self._lock:
+                self.capturing = ""
+                self.config.pro2_back_buttons = {**self.assignments, back: target}
+                self.config.save()
+                self.result = f"{back} now acts as {target}."
+            logger.info("back button %s -> %s", back, target)
         elif len(parts) == 2 and parts[0] == "assign" and parts[1] in BACK_BUTTONS:
             with self._lock:
                 self.capturing = parts[1]
