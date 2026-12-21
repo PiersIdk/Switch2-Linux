@@ -134,6 +134,14 @@ Setup leaves Steam alone. If controllers won't connect, close Steam and turn off
 its Bluetooth scanning on the app's Service page (shown if Steam has saved that
 setting).
 
+If a Steam game's sticks do nothing, directions drop when you press a button, or
+the controller isn't seen, use **Fix a Steam game** on the Service page. It copies
+a launch option to paste into that game's Properties in Steam. With Steam Input
+on, it hides the real controller from that game so only Steam's copy is left
+(this needs bubblewrap, which Steam comes with). With it off, it tells the game
+the controller's button layout. Turn the controller on before starting the game.
+What it did is written to `~/.config/nso-gc/last-game.log`.
+
 On KDE with a see-through colour scheme and the Better Blur DX effect, add
 `switch2-controllers` to the effect's window class list and reopen the app to
 make its window glass too. Otherwise the window stays solid.

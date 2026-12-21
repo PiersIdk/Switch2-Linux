@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow,
@@ -386,6 +386,15 @@ class ServicePage(Page):
         allow = QPushButton("Allow…")
         allow.clicked.connect(backend.grant_motion)
         self.motion_row.controls.addWidget(allow)
+        self.game_row = card.add(Row(
+            "Fix a Steam game",
+            "For games where the sticks do nothing, directions drop when you press a button, or "
+            "the controller isn't seen. Copy this, then in Steam right-click the game, choose "
+            "Properties, and paste it into Launch Options. Turn the controller on before "
+            "starting the game."))
+        self.copy = QPushButton("Copy launch option")
+        self.copy.clicked.connect(self._copy_option)
+        self.game_row.controls.addWidget(self.copy)
         self.remove_row = card.add(Row("Uninstall", " "))
         remove = QPushButton("Uninstall…")
         remove.clicked.connect(self._uninstall)
@@ -425,8 +434,14 @@ class ServicePage(Page):
         self.steam_row.setVisible(self.backend.steam is not None)
         self.steam.setChecked(bool(self.backend.steam))
         self.motion_row.setVisible(self.backend.motion_blocked)
+        self.game_row.setVisible(bool(installer.game_option()))
         self.remove_row.setVisible(self.backend.setup.installed)
         self.remove_row.help.setText(f"Installed in {self.backend.setup.folder}")
+
+    def _copy_option(self) -> None:
+        QApplication.clipboard().setText(installer.game_option())
+        self.copy.setText("Copied")
+        QTimer.singleShot(2000, self.copy, lambda: self.copy.setText("Copy launch option"))
 
     def _uninstall(self) -> None:
         box = QMessageBox(QMessageBox.Icon.Question, "Uninstall",

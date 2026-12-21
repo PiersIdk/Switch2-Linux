@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -156,11 +157,27 @@ def _watchdog_unit(root: Path) -> str:
 
 _LAUNCHER = """#!/bin/sh
 # Opens the settings app; `cli ...` runs a command, e.g. `cli settings`.
-cd "$(dirname "$(readlink -f "$0")")" || exit 1
+# `game ...` starts a Steam game: see ngc/steam_game.py.
+here="$(dirname "$(readlink -f "$0")")"
+if [ "$1" = game ]; then
+  shift
+  [ -x "$here/runtime/bin/python3" ] || exec "$@"
+  exec "$here/runtime/bin/python3" -I "$here/ngc/steam_game.py" "$@"
+fi
+cd "$here" || exit 1
 export PYTHONNOUSERSITE=1
 if [ "$1" = cli ]; then shift; exec runtime/bin/python3 -m ngc "$@"; fi
 exec runtime/bin/python3 -m gui
 """
+
+
+def game_option() -> str:
+    """The Steam launch option for ngc/steam_game.py; "" if the installed copy
+    doesn't have it yet."""
+    root = install_dir()
+    if not (root / "ngc/steam_game.py").is_file():
+        return ""
+    return shlex.quote(str(root / "switch2-controllers")) + " game %command%"
 
 
 def _desktop(root: Path) -> str:
