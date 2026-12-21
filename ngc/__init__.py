@@ -3,4 +3,4 @@
 A pure-userspace BLE -> uinput bridge. No kernel modules, no patched BlueZ.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
