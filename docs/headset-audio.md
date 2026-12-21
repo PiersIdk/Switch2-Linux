@@ -24,7 +24,7 @@ Order matters for what the extended reports carry:
 - The mic only starts when the features are enabled while the **extended**
   reports are subscribed.
 
-So the handshake (`SwitchController._switch_to_extended`) subscribes the
+So the handshake (`SwitchController.set_extended`) subscribes the
 normal reports, waits 0.5 s, subscribes the extended ones, sends the
 features again (0x87) with both subscribed, then unsubscribes the normal
 ones. Motion, mic and headphone output then all run together.
@@ -74,6 +74,10 @@ The bridge holds the last accel and gyro between blocks, so in extended mode
 gyro updates ~38 times a second instead of ~133. It felt fine in Super Mario
 Odyssey. Decoding the 96-bit state would bring it to the full rate.
 
+In a later session (headphones in, mic setting off) no `0x0D` blocks arrived at
+all after the start, so gyro stayed frozen while accel carried on. Why isn't
+known. The bridge now logs what share of extended reports carry gyro.
+
 ## Headphone output
 
 Sniffed from a Switch 2 console (handles as on this controller; the bridge
@@ -102,10 +106,11 @@ while anything plays. Config: `pro2_headphones` (default on).
 
 ## In the bridge
 
-Every Pro Controller 2 uses the extended reports: buttons, sticks, motion,
-battery level and the mic ("Pro Controller 2 Headset Mic", via
-module-pipe-source) all come from them, and headphone output runs alongside.
-There's no headset mode to switch any more.
+With `pro2_mic` on, a Pro Controller 2 uses the extended reports: buttons,
+sticks, motion, battery level and the mic ("Pro Controller 2 Headset Mic", via
+module-pipe-source) all come from them. With it off it uses the normal ones, for
+full-rate motion; changing the setting switches live
+(`SwitchController.set_extended`). Headphone output runs alongside either.
 
 Note for cues: on the Pro 2, vibration preset 0x02 is the "find
 controller" chime; use short HD-rumble pulses (set_rumble) for countable

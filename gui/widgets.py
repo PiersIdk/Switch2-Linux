@@ -34,7 +34,8 @@ HELP = {
     "stick_deadzone_right": "Ignores small movements. Raise it if the stick drifts.",
     "pro2_headphones": "Shows the controller's headphone jack as a sound output. Untick it to "
                        "stop your computer switching to it.",
-    "pro2_mic": "Shows a headset mic plugged into the controller as a sound input. "
+    "pro2_mic": "Shows a headset mic plugged into the controller as a sound input. Leave it off "
+                "for motion controls: they work poorly or not at all while it's on. "
                 "Can only be changed while the controller is on.",
     "joycon_mouse": "Resting a Joy-Con on a surface turns it into a mouse.",
     "joycon_mouse_lift_off": "How far you can lift the Joy-Con before it stops being a mouse. "

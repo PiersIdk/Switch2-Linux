@@ -55,6 +55,9 @@ class FakeCtrl:
     def initialize(self, player):
         pass
 
+    def set_extended(self, on):
+        self.extended = on
+
     def bond(self):
         FakeCtrl.bonds += 1
 

@@ -44,6 +44,7 @@ SETTINGS: dict[str, Setting] = {s.key: s for s in (
             "Show the Pro Controller 2's headphone jack as an audio output."),
     Setting("pro2_mic", bool, "Pro Controller 2 headset mic",
             "Show a headset mic plugged into the Pro Controller 2 as an audio input. "
+            "Motion controls work poorly or not at all while it's on. "
             "Can only be changed while the controller is connected.", needs_pro2=True),
     Setting("joycon_mouse", bool, "Joy-Con mouse mode",
             "A Joy-Con 2 resting on a surface becomes a mouse."),

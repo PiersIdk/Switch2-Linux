@@ -98,14 +98,19 @@ class SwitchController:
         self._last_buttons: int = 0
 
         self.gyro_bias = GyroBias(mac)
-        # Pro Controller 2: input comes from the extended reports, which carry
-        # the headset mic as well as motion (set want_extended=False before
-        # initialize() for the normal ones). mic_callback gets each raw report.
-        self.want_extended = True
+        # Pro Controller 2: the extended reports carry the headset mic, but
+        # less motion (see docs/headset-audio.md), so they're only for when the
+        # mic is wanted. Set before initialize(), or use set_extended() after.
+        # mic_callback gets each raw report.
+        self.want_extended = False
         self.extended = False
+        self._normal: tuple = (None, None)   # the normal reports' handle and CCCD
+        self._ext: Optional["att.Characteristic"] = None
+        self._features = 0
+        self._ext_seen = self._ext_gyro_seen = 0
         self.mic_callback: Optional[Callable[[bytes], None]] = None
-        # Each extended report carries accel, but only ~30% carry gyro: hold
-        # the last of each until the next one arrives.
+        # Each extended report carries accel, but only some (~30%, or none at
+        # all) carry gyro: hold the last of each until the next one arrives.
         self._ext_accel: tuple = (0, 0, 0)
         self._ext_gyro: tuple = (0, 0, 0)
 
@@ -239,9 +244,11 @@ class SwitchController:
             self._start_hd_worker()
 
         self._retry("input notifications", lambda: self.att.subscribe(self.h_input_cccd, True))
-        ext = getattr(self, "_by_uuid", {}).get(P.EXTENDED_INPUT_UUID)
-        if self.want_extended and self.product_id == P.PRO_CONTROLLER2_PID and ext is not None:
-            self._retry("extended reports", lambda: self._switch_to_extended(ext, features))
+        self._features = features
+        self._normal = (self.h_input, self.h_input_cccd)
+        self._ext = getattr(self, "_by_uuid", {}).get(P.EXTENDED_INPUT_UUID)
+        if self.want_extended:
+            self._retry("extended reports", lambda: self.set_extended(True))
         now = time.monotonic()
         self.last_input_at = now
         self.last_button_at = now
@@ -252,22 +259,35 @@ class SwitchController:
     # hardware; skipping it leaves the extended reports without motion.
     MOTION_START_S = 0.5
 
-    def _switch_to_extended(self, ext: "att.Characteristic", features: int) -> None:
+    def set_extended(self, on: bool) -> None:
         """Move a Pro Controller 2 onto the 112-byte reports, which carry the
-        3.5 mm headset mic and the packed motion block (P.parse_extended_report).
+        3.5 mm headset mic and the packed motion block (P.parse_extended_report),
+        or back to the normal ones, with full-rate motion. Works mid-session;
+        does nothing on other controllers.
+
         The controller sends input on whichever characteristic was subscribed
         last. Motion only starts while the normal reports are subscribed and
         the mic only when features are enabled with the extended ones
         subscribed, so: normal reports first, then both subscribed while the
         features are sent again, then the normal ones off."""
-        time.sleep(self.MOTION_START_S)
-        normal_cccd = self.h_input_cccd
-        self.att.subscribe(ext.cccd_handle, True)
-        self.h_input, self.h_input_cccd = ext.value_handle, ext.cccd_handle
-        self.extended = True
-        self.enable_features(features)
-        self.att.subscribe(normal_cccd, False)
-        logger.info("extended input reports (mic + motion)")
+        ext = self._ext
+        if on == self.extended or ext is None or self.product_id != P.PRO_CONTROLLER2_PID:
+            return
+        normal, normal_cccd = self._normal
+        if on:
+            time.sleep(self.MOTION_START_S)
+            self._ext_seen = self._ext_gyro_seen = 0
+            self.att.subscribe(ext.cccd_handle, True)
+            self.h_input, self.h_input_cccd = ext.value_handle, ext.cccd_handle
+            self.enable_features(self._features)
+            self.att.subscribe(normal_cccd, False)
+        else:
+            self.att.subscribe(normal_cccd, True)
+            self.h_input, self.h_input_cccd = normal, normal_cccd
+            self.enable_features(self._features)
+            self.att.subscribe(ext.cccd_handle, False)
+        self.extended = on
+        logger.info("%s input reports", "extended (mic)" if on else "normal")
 
     def _retry(self, label: str, fn, attempts: int = 3, delay: float = 0.1):
         last_exc: Optional[Exception] = None
@@ -285,9 +305,14 @@ class SwitchController:
     # ------------------------------------------------------------------ #
 
     def _on_notification(self, handle: int, data: bytes) -> None:
-        if handle == self.h_input:
-            if self.extended:
+        ext = self._ext is not None and handle == self._ext.value_handle
+        # Either kind counts at any time: they overlap during a switch.
+        if handle == self.h_input or ext or handle == self._normal[0]:
+            fresh = True
+            if ext:
                 report = P.parse_extended_report(data)
+                fresh = report.gyro_fresh
+                self._check_extended_gyro(fresh)
                 mic = self.mic_callback  # may be cleared live (pro2_mic off)
                 if mic is not None:
                     mic(data)
@@ -298,9 +323,9 @@ class SwitchController:
                 report.accel, report.gyro = self._ext_accel, self._ext_gyro
             else:
                 report = P.InputReport.parse(data)
-            report.gyro = self.gyro_bias.correct(report.accel, report.gyro)
+            report.gyro = self.gyro_bias.correct(report.accel, report.gyro, fresh)
             self.battery_mv = report.battery_mv
-            if not self.extended and self.product_id != P.NSO_GAMECUBE_PID:
+            if not ext and self.product_id != P.NSO_GAMECUBE_PID:
                 self.battery_current_raw = report.battery_current_raw
                 self.temperature_c = report.temperature_c
                 self.magnetometer = report.magnetometer
@@ -318,6 +343,16 @@ class SwitchController:
         elif handle == self.h_cmd_resp:
             self._cmd_response = data
             self._cmd_event.set()
+
+    def _check_extended_gyro(self, fresh: bool) -> None:
+        """Log once, after ~10 s of extended reports, how much gyro they carry."""
+        self._ext_seen += 1
+        self._ext_gyro_seen += fresh
+        if self._ext_seen == 1000:
+            level = logging.INFO if self._ext_gyro_seen else logging.WARNING
+            logger.log(level, "%d%% of the extended reports carry gyro%s",
+                       self._ext_gyro_seen // 10,
+                       "" if self._ext_gyro_seen else ": motion controls need the mic setting off")
 
     # Calibrated deflection that counts as the stick being used. Resting drift
     # in the captures stayed under ~0.05.

@@ -306,17 +306,14 @@ jack and the bridge adds two PipeWire devices:
   game, etc. The mic's Opus audio is decoded from the controller's input
   reports.
 
-Headphones, mic and **motion controls all work at the same time**: the bridge
-always uses the controller's extended input reports, which carry buttons,
-sticks, motion, battery and mic together, and streams headphone audio
-alongside. Turn off `pro2_headphones` or `pro2_mic` (see
-[Configuration](#configuration)) to hide either device.
+Turn off `pro2_headphones` or `pro2_mic` (see [Configuration](#configuration)) to
+hide either device.
 
-> **Drawback: fewer motion updates.** Getting the mic and motion at the same
-> time means using those extended reports, and they carry gyro far less often:
-> about **38 gyro updates per second instead of about 133** (the bridge holds
-> the last value in between). In testing with motion-control games such as
-> **Super Mario Odyssey**, the drop wasn't noticeable.
+> **Turn the mic setting off for motion controls.** The mic only comes with the
+> controller's extended input reports, which carry fewer gyro updates (about 38 a
+> second instead of 133) and sometimes none at all, so games feel a shake but not
+> its direction. With `pro2_mic` off the bridge uses the normal reports, with full
+> motion. Headphones don't affect this.
 
 Protocol details (report layout, Opus formats, how the headphone stream was
 sniffed from a console) are in [docs/headset-audio.md](docs/headset-audio.md).

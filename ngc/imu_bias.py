@@ -51,11 +51,14 @@ class GyroBias:
         self._gyro: deque = deque(maxlen=WINDOW)
         self._accel: deque = deque(maxlen=WINDOW)
 
-    def correct(self, accel: tuple, gyro: tuple) -> tuple[float, float, float]:
-        """Feed one raw sample; returns the offset-corrected gyro."""
-        self._gyro.append(gyro)
-        self._accel.append(accel)
-        if len(self._gyro) == WINDOW and self._still():
+    def correct(self, accel: tuple, gyro: tuple, fresh: bool = True) -> tuple[float, float, float]:
+        """Feed one raw sample; returns the offset-corrected gyro. A held one
+        (``fresh`` False) isn't learned from: it looks still whatever the
+        controller does."""
+        if fresh:
+            self._gyro.append(gyro)
+            self._accel.append(accel)
+        if fresh and len(self._gyro) == WINDOW and self._still():
             self.bias = tuple(sum(g[i] for g in self._gyro) / WINDOW for i in range(3))
             self._gyro.clear()
             self._accel.clear()

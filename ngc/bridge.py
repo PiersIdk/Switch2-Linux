@@ -811,6 +811,7 @@ class _Worker:
             player = self._claim_player()
             self.player = player
             self.slot = max(0, min(3, player - 1))
+            ctrl.want_extended = bool(self.config.setting("pro2_mic", mac))
             ctrl.initialize(player=player)
             self._led_player = player
             self.product_id = ctrl.product_id
@@ -871,6 +872,11 @@ class _Worker:
             return
         mac = self.entry.mac
         with self._audio_lock:
+            if ctrl is not None:
+                try:
+                    ctrl.set_extended(bool(self.config.setting("pro2_mic", mac)))
+                except Exception as exc:  # noqa: BLE001 - input goes on as it was
+                    logger.warning("changing report type failed for %s: %s", mac, exc)
             if not self.config.setting("pro2_mic", mac):
                 if ctrl is not None:
                     ctrl.mic_callback = None

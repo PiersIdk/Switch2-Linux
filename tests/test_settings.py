@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -144,6 +145,9 @@ class FakeCtrl:
 
     def write_audio_packet(self, packet):
         pass
+
+    def set_extended(self, on):
+        self.extended = on
 
     def set_rumble(self, strong, weak):
         self.rumble.append((strong, weak))
@@ -389,3 +393,18 @@ def test_bad_request_doesnt_stop_the_loop(bridge, monkeypatch, tmp_path):
     request.write_text('{"idle_sleep_s": 30}')
     bridge._check_settings_request()
     assert bridge.settings_result == "Saved." and bridge.config.idle_sleep_s == 30
+
+
+def test_mic_setting_picks_the_report_type(monkeypatch, tmp_path):
+    from ngc.bridge import _Worker
+    ctrl = FakeCtrl(PRO)
+    on = {"pro2_mic": True, "pro2_headphones": False}
+    bridge = SimpleNamespace(close_headset_mic=lambda m: None, close_headphones=lambda m: None,
+                             headset_mic_for=lambda m: None)
+    worker = SimpleNamespace(hub=SimpleNamespace(bridge=bridge), entry=SimpleNamespace(mac=PRO),
+                             _audio_lock=threading.RLock(), _headphones_ctrl=None,
+                             config=SimpleNamespace(setting=lambda key, mac: on[key]))
+    for value in (False, True):
+        on["pro2_mic"] = value
+        _Worker.sync_audio(worker, ctrl)
+        assert ctrl.extended is value
