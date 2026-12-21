@@ -26,7 +26,7 @@ from bleak.exc import BleakDBusError
 
 from . import att
 from . import protocol as P
-from .config import CONFIG_DIR, Config, ControllerEntry
+from .config import CONFIG_DIR, Config, ControllerEntry, detect_adapter
 from .device import SwitchController
 from .back_buttons import BackButtons
 from .dsu import DSUServer
@@ -300,6 +300,15 @@ class _ConnectHub:
     def pairing(self) -> bool:
         return time.monotonic() < self.pairing_until
 
+    def _ensure_adapter(self) -> Optional[str]:
+        """The adapter's address, looked up again if Bluetooth wasn't ready
+        when the bridge started (e.g. at login)."""
+        if not self.config.adapter_mac:
+            self.config.adapter_mac = detect_adapter()
+        if self.host_mac is None and self.config.adapter_mac:
+            self.host_mac = P.mac_to_int(self.config.adapter_mac)
+        return self.config.adapter_mac
+
     def _note_new(self, addr: str, adv) -> None:
         if not self.pairing() or self.bridge is None:
             return
@@ -543,9 +552,9 @@ class _ConnectHub:
         worker = self.workers_by_mac.get(mac)
         if worker is None or worker.is_connected():
             return False, "already connected"
-        adapter = self.config.adapter_mac
+        adapter = self._ensure_adapter()
         if not adapter:
-            return False, "no adapter configured"
+            return False, "no Bluetooth adapter found"
         attempt_s = _CONNECT_ATTEMPT_S
         dst_types = (
             (worker.last_dst_type, att.LE_RANDOM if worker.last_dst_type == att.LE_PUBLIC else att.LE_PUBLIC)
@@ -1320,6 +1329,10 @@ class Bridge:
                 headline, detail, service = "Stopping", "", "stopping"
             elif self.hub._hub_error:
                 headline, detail, service = "Needs attention", self.hub._hub_error[:120], "error"
+            elif self.hub.pairing() and not connected:
+                headline = "Pairing"
+                detail = "Hold Sync on the controller until its lights sweep."
+                service = "running"
             elif not entries:
                 headline, detail, service = "Set up", "Add a controller once with Sync.", "running"
             elif connected:
@@ -1454,9 +1467,9 @@ class Bridge:
             self._reorder_timer.start()
 
     def run(self) -> None:
+        # None saved yet is fine: the hub waits for a pairing window, which adds
+        # the first one (see _check_pair_request).
         entries = self.config.entries()
-        if not entries:
-            raise RuntimeError("no controllers configured (run pairing first)")
 
         prepare_bluez_global()
 
@@ -1464,7 +1477,10 @@ class Bridge:
         if not self.dsu.start():
             self.dsu = None
 
-        logger.info("starting %d controller worker(s)", len(entries))
+        if entries:
+            logger.info("starting %d controller worker(s)", len(entries))
+        else:
+            logger.info("no controllers saved yet; add one from the app or with `ngc pair`")
         for entry in entries:
             self._start_worker(entry)
 

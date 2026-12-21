@@ -140,6 +140,9 @@ Key design choices:
    systemctl --user enable --now nso-gc.service
    ```
 
+   It's fine to start it before pairing anything; it waits for your first
+   controller.
+
 4. Pair your controllers (next section).
 
 To update later, `git pull` in the same folder, run `bash scripts/install.sh`

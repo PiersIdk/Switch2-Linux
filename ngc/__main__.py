@@ -2,7 +2,7 @@
 
     python -m ngc pair     # scan for a controller in pairing mode, save its address
     python -m ngc run      # run the bridge (virtual gamepad + auto-reconnect)
-    python -m ngc          # run; if unconfigured, pair first
+    python -m ngc          # same as run
     python -m ngc joycons split|join   # separate / rejoin a connected Joy-Con pair
     python -m ngc settings [get KEY | set KEY VALUE ...]   # show / change settings
     python -m ngc backbutton assign|set|clear ...          # Pro Controller 2 GL / GR
@@ -334,6 +334,37 @@ def _backbutton(cfg: Config, rest: list[str]) -> int:
     return 0
 
 
+def _pair_via_bridge(timeout: float) -> bool | None:
+    """Pair through the running bridge, which owns config.json and would
+    overwrite a controller saved behind its back. None if it isn't answering."""
+    from .bridge import PAIR_REQUEST_PATH
+
+    def connected() -> dict:
+        return {c.get("mac"): c for c in _read_state_dict().get("controllers") or []
+                if c.get("connected")}
+
+    before = connected()
+    if not _send_request(PAIR_REQUEST_PATH, "start"):
+        return None
+    print("Hold Sync on the controller until its lights sweep...")
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            for mac, c in connected().items():
+                if mac not in before:
+                    print(f"{c.get('name') or 'Controller'} ({mac}) is connected as "
+                          f"player {c.get('player')}.")
+                    return True
+            time.sleep(0.3)
+        print("No controller connected in time.")
+        error = _read_state_dict().get("hub_error")
+        if error:
+            print(f"Bluetooth problem: {error}")
+        return False
+    finally:
+        _send_request(PAIR_REQUEST_PATH, "stop")
+
+
 def _pairing(rest: list[str]) -> int:
     """Open (60 s) or close the running bridge's pairing window, during which
     any Switch 2 controller held in SYNC is saved and connected."""
@@ -393,6 +424,15 @@ def main(argv=None) -> int:
 
     cfg = Config.load()
 
+    if args.command == "pair" and _bridge_running():
+        if args.player is not None:
+            print("--player needs the controller service stopped: "
+                  "systemctl --user stop nso-gc.service")
+            return 1
+        paired = _pair_via_bridge(args.timeout)
+        if paired is not None:
+            return 0 if paired else 1
+
     if args.command == "pair":
         return 0 if asyncio.run(_pair(cfg, args.timeout, args.player)) else 1
 
@@ -427,10 +467,6 @@ def main(argv=None) -> int:
     if args.command == "pairing":
         return _pairing(args.rest)
 
-    if not cfg.entries():
-        print("No controller configured; scanning for one in pairing mode first.")
-        if not asyncio.run(_pair(cfg, args.timeout)):
-            return 1
     return _run(cfg)
 
 
