@@ -218,48 +218,62 @@ def _send_request(path, payload: str, timeout: float = 3.0) -> bool:
     return False
 
 
-def _settings(cfg: Config, rest: list[str]) -> int:
-    """Show or change settings. With the bridge running the change goes
-    through it (applied live); otherwise config.json is edited directly."""
+def _settings(cfg: Config, rest: list[str], mac: str | None = None) -> int:
+    """Show or change settings, shared or (``mac``) one controller's own. With
+    the bridge running the change goes through it (applied live); otherwise
+    config.json is edited directly."""
     import json
 
     from . import settings as S
 
+    if mac is not None:
+        mac = mac.upper()
+        if mac not in {e.mac.upper() for e in cfg.entries()}:
+            print(f"Controller {mac} is not in your saved list. Run `ngc list` to see it.")
+            return 1
     action = rest[0] if rest else "show"
     if action == "show":
-        values = S.current(cfg)
-        if _bridge_running():
-            values.update(_read_state_dict().get("settings") or {})
-        for key, setting in S.SETTINGS.items():
-            value = values[key]
+        own = cfg.overrides(mac)
+        for key, value in S.current(cfg, mac).items():
+            setting = S.SETTINGS[key]
             shown = ("on" if value else "off") if setting.kind is bool else value
-            print(f"{key:24} {shown!s:>6}   {setting.label}")
+            note = "  [this controller only]" if key in own else ""
+            print(f"{key:24} {shown!s:>6}   {setting.label}{note}")
         return 0
     if action == "get" and len(rest) == 2:
         if rest[1] not in S.SETTINGS:
             print(f"Unknown setting {rest[1]!r}. Run `ngc settings` to list them.")
             return 1
-        print(S.current(cfg)[rest[1]])
+        print(S.current(cfg, mac)[rest[1]])
         return 0
     if action == "set" and len(rest) >= 3 and len(rest) % 2 == 1:
+        wanted = {k: None if v.lower() == "default" else v
+                  for k, v in zip(rest[1::2], rest[2::2])}
         try:
-            changes = S.validate(dict(zip(rest[1::2], rest[2::2])))
+            changes = S.validate(wanted, mac)
         except ValueError as exc:
             print(f"Not changed: {exc}")
             return 1
         if _bridge_running():
-            if not _send_request(S.SETTINGS_REQUEST_PATH, json.dumps(changes)):
+            request = changes if mac is None else {"controller": mac, "changes": changes}
+            if not _send_request(S.SETTINGS_REQUEST_PATH, json.dumps(request)):
                 print("The controller service didn't respond; nothing changed.")
                 return 1
             time.sleep(0.3)
-            print(_read_state_dict().get("settings_result") or "Saved.")
-            return 0
-        for key, value in changes.items():
-            setattr(cfg, key, value)
+            result = _read_state_dict().get("settings_result") or "Saved."
+            print(result)
+            return 0 if result == "Saved." else 1
+        needs = [k for k in changes if S.SETTINGS[k].needs_pro2]
+        if needs:
+            print(f"Not changed: {needs[0]} can only be changed while the "
+                  "Pro Controller 2 is connected, and the controller service isn't running.")
+            return 1
+        cfg.change_settings(changes, mac)
         cfg.save()
         print("Saved. The controller service isn't running; it'll use these when it starts.")
         return 0
-    print("Usage: ngc settings [show | get KEY | set KEY VALUE [KEY VALUE ...]]")
+    print("Usage: ngc settings [show | get KEY | set KEY VALUE [KEY VALUE ...]] [--mac MAC]\n"
+          "  VALUE can be `default`; --mac shows / changes one controller only")
     return 1
 
 
@@ -371,7 +385,7 @@ def main(argv=None) -> int:
                         help="joycons: split|join; settings / backbutton / pairing: see --help above")
     parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument("--timeout", type=float, default=30.0, help="pairing scan timeout")
-    parser.add_argument("--mac", help="controller MAC (for remove)")
+    parser.add_argument("--mac", help="controller MAC (for remove, settings)")
     parser.add_argument("--player", type=int, help="player slot 1-8 (for pair)")
     parser.add_argument("--players", nargs=2, type=int, metavar=("A", "B"), help="player slots to swap")
     args = parser.parse_args(argv)
@@ -405,7 +419,7 @@ def main(argv=None) -> int:
         return _headset(cfg, args.rest[0] if args.rest else None)
 
     if args.command == "settings":
-        return _settings(cfg, args.rest)
+        return _settings(cfg, args.rest, args.mac)
 
     if args.command == "backbutton":
         return _backbutton(cfg, args.rest)

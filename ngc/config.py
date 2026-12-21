@@ -70,7 +70,9 @@ class ControllerEntry:
 
 @dataclass
 class Config:
-    controllers: list = field(default_factory=list)  # list of {mac, player, name}
+    # List of {mac, player, name, bonded, settings}; "settings" holds that
+    # controller's own values, which win over the ones below (see setting()).
+    controllers: list = field(default_factory=list)
     adapter_mac: Optional[str] = None
     button_map: dict = field(default_factory=dict)
     # Rumble: GameCube uses safe presets; Pro/Joy-Con use the real HD motor.
@@ -96,6 +98,9 @@ class Config:
     # Optical lift-off distance below which a Joy-Con counts as on a surface
     # (~3080 held up, ~150 on a desk). Raise to keep mouse mode while lifted.
     joycon_mouse_lift_off: int = 1000
+    # Joy-Con mouse pointer and stick-scroll speed, in percent (100 = normal).
+    joycon_mouse_speed: int = 100
+    joycon_scroll_speed: int = 100
     # Pro Controller 2 back buttons assigned to other buttons, e.g.
     # {"GL": "A"}; unassigned ones stay paddles. See back_buttons.py.
     pro2_back_buttons: dict = field(default_factory=dict)
@@ -150,6 +155,35 @@ class Config:
             )
             for i, c in enumerate(self.controllers)
         ]
+
+    def overrides(self, mac: Optional[str]) -> dict:
+        """The settings saved for this controller only."""
+        for c in self.controllers:
+            if mac and c["mac"].upper() == mac.upper():
+                return c.get("settings") or {}
+        return {}
+
+    def setting(self, key: str, mac: Optional[str] = None):
+        """A setting's value for one controller: its own if it has one, else
+        the value shared by all controllers."""
+        own = self.overrides(mac)
+        return own[key] if key in own else getattr(self, key)
+
+    def change_settings(self, changes: dict, mac: Optional[str] = None) -> None:
+        """Set values for every controller, or with ``mac`` just that one.
+        None puts a setting back to its default / to the shared value."""
+        if mac is None:
+            defaults = Config()
+            for key, value in changes.items():
+                setattr(self, key, getattr(defaults, key) if value is None else value)
+            return
+        for c in self.controllers:
+            if c["mac"].upper() == mac.upper():
+                own = {**(c.get("settings") or {}), **changes}
+                # Replaced whole: the input threads read it without a lock.
+                c["settings"] = {k: v for k, v in own.items() if v is not None}
+                return
+        raise ValueError(f"no saved controller {mac}")
 
     def mark_bonded(self, mac: str, bonded: bool = True) -> None:
         for c in self.controllers:

@@ -56,10 +56,10 @@ PAIR_REQUEST_PATH = CONFIG_DIR / "pair-request"
 _PAIRING_WINDOW_S = 60.0
 
 
-def stick_deadzones(config) -> tuple[float, float]:
-    """Config's stick deadzone percentages as 0..1 fractions (left, right)."""
-    return (max(0, min(50, int(config.stick_deadzone_left))) / 100.0,
-            max(0, min(50, int(config.stick_deadzone_right))) / 100.0)
+def stick_deadzones(config, mac: Optional[str] = None) -> tuple[float, float]:
+    """A controller's stick deadzone percentages as 0..1 fractions (left, right)."""
+    return (max(0, min(50, int(config.setting("stick_deadzone_left", mac)))) / 100.0,
+            max(0, min(50, int(config.setting("stick_deadzone_right", mac)))) / 100.0)
 
 
 def _free_number(used) -> int:
@@ -621,6 +621,9 @@ class _Worker:
         # The Joy-Con pad this worker's player number was claimed for.
         self._pair_owner: Optional[JoyConPair] = None
         self._pad_lock = threading.Lock()
+        # Session whose headphone output is running (see sync_audio).
+        self._headphones_ctrl: Optional[SwitchController] = None
+        self._audio_lock = threading.RLock()
 
     def is_connected(self) -> bool:
         return self.controller is not None and self.controller.is_connected
@@ -709,6 +712,8 @@ class _Worker:
         ctrl = self.controller
         if ctrl is None or not ctrl.is_connected:
             return
+        if not self.config.setting("enable_rumble", self.entry.mac):
+            return
         try:
             ctrl.set_rumble(strong, weak)
         except Exception as exc:  # noqa: BLE001
@@ -795,14 +800,9 @@ class _Worker:
             self.player = player
             self.slot = max(0, min(3, player - 1))
             ctrl.initialize(player=player)
-            ctrl.stick_deadzones = stick_deadzones(self.config)
             self._led_player = player
             self.product_id = ctrl.product_id
-            if ctrl.extended and self.hub.bridge is not None and self.config.pro2_mic:
-                mic = self.hub.bridge.headset_mic_for(self.entry.mac)
-                if mic is not None:
-                    ctrl.mic_callback = mic.feed
-            self._start_headphones(ctrl)
+            self.sync_audio(ctrl)
             self.connected_at = time.monotonic()
             if rebond or not self.entry.bonded:
                 ctrl.bond()
@@ -811,8 +811,12 @@ class _Worker:
                 self.entry.bonded = True
                 logger.info("bonded %s to %s", mac, self.config.adapter_mac)
             self.controller = ctrl
+            # From here apply_settings reaches this session; pick up anything
+            # changed while it was connecting.
+            ctrl.stick_deadzones = stick_deadzones(self.config, mac)
+            self.sync_audio(ctrl)
             self._ensure_gamepad(ctrl)
-            if self.gamepad is not None and self.config.enable_rumble:
+            if self.gamepad is not None:
                 self.gamepad.rumble_cb = self._on_rumble
             if self.dsu is not None and self.pair is None:
                 self.dsu.set_slot(self.slot, True, mac=mac, battery_mv=ctrl.battery_mv or 0)
@@ -846,11 +850,34 @@ class _Worker:
             self.pair.detach(ctrl)
         self.pair = None
 
+    def sync_audio(self, ctrl: Optional[SwitchController]) -> None:
+        """Bring this controller's PipeWire mic and headphones in line with
+        its settings. ``ctrl`` is None while it's off: devices that are
+        switched off are still removed, but none are created."""
+        bridge = self.hub.bridge
+        if bridge is None:
+            return
+        mac = self.entry.mac
+        with self._audio_lock:
+            if not self.config.setting("pro2_mic", mac):
+                if ctrl is not None:
+                    ctrl.mic_callback = None
+                bridge.close_headset_mic(mac)
+            elif ctrl is not None and ctrl.extended and ctrl.mic_callback is None:
+                mic = bridge.headset_mic_for(mac)
+                if mic is not None:
+                    ctrl.mic_callback = mic.feed
+            if not self.config.setting("pro2_headphones", mac):
+                self._headphones_ctrl = None
+                bridge.close_headphones(mac)
+            elif ctrl is not None and self._headphones_ctrl is not ctrl:
+                self._start_headphones(ctrl)
+
     def _start_headphones(self, ctrl: SwitchController) -> None:
         """Pro Controller 2: open its headphone output and feed it from this
         controller's virtual speaker. Input keeps working if this fails."""
         bridge = self.hub.bridge
-        if bridge is None or not self.config.pro2_headphones or not ctrl.has_headphone_out:
+        if bridge is None or not ctrl.has_headphone_out:
             return
         stream = bridge.headphones_for(self.entry.mac)
         if stream is None:
@@ -861,8 +888,10 @@ class _Worker:
             logger.warning("headphone output setup failed for %s: %s", self.entry.mac, exc)
             return
         stream.attach(ctrl.write_audio_packet)
+        self._headphones_ctrl = ctrl
 
     def _stop_headphones(self) -> None:
+        self._headphones_ctrl = None
         bridge = self.hub.bridge
         if bridge is not None:
             bridge.detach_headphones(self.entry.mac)
@@ -916,7 +945,7 @@ class _Worker:
             self.hub.bridge._publish_state()
 
     def _idle_sleep_s(self) -> float:
-        return max(0.0, float(getattr(self.config, "idle_sleep_s", 300.0)))
+        return max(0.0, float(self.config.setting("idle_sleep_s", self.entry.mac)))
 
     def _sleep_for_idle(self) -> None:
         ctrl = self.controller
@@ -941,8 +970,8 @@ class _Worker:
                 pass
             if self._stop.is_set() or not self.is_connected():
                 continue
-            idle_sleep_s = self._idle_sleep_s()
             while not self._stop.is_set() and not self._disconnected.is_set():
+                idle_sleep_s = self._idle_sleep_s()
                 if idle_sleep_s > 0 and self.controller is not None:
                     idle_for = time.monotonic() - self.controller.last_button_at
                     if idle_for >= idle_sleep_s:
@@ -1003,9 +1032,8 @@ class Bridge:
                 pair = JoyConPair(
                     button_map,
                     dsu=self.dsu,
+                    setting=self.config.setting,
                     sideways=self.config.joycon_single_sideways,
-                    mouse=self.config.joycon_mouse,
-                    lift_off=self.config.joycon_mouse_lift_off,
                     extra_dsu_slots=(self.claim_extra_dsu_slot, self.release_extra_dsu_slot),
                 )
                 self._joycon_pairs[key] = pair
@@ -1144,81 +1172,69 @@ class Bridge:
                 self.back_buttons.tick(time.monotonic())
             except Exception as exc:  # noqa: BLE001
                 logger.warning("back button request failed: %s", exc)
-            self._check_settings_request()
+            try:
+                self._check_settings_request()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("settings request failed: %s", exc)
 
     def _check_settings_request(self) -> None:
         """Pick up a settings change (a JSON object) from a GUI or
         `ngc settings set` and apply it."""
         try:
-            raw = SETTINGS_REQUEST_PATH.read_text()
+            raw = SETTINGS_REQUEST_PATH.read_bytes()
             SETTINGS_REQUEST_PATH.unlink()
         except OSError:
             return
         try:
-            changes = settings_mod.validate(json.loads(raw))
-        except (ValueError, json.JSONDecodeError) as exc:
+            mac, changes = settings_mod.parse_request(raw)
+            self.apply_settings(changes, mac)
+            self.settings_result = "Saved."
+        except ValueError as exc:  # bad JSON, key, value or controller
             self.settings_result = f"Not changed: {exc}"
             logger.warning("settings request rejected: %s", exc)
-        else:
-            try:
-                self.apply_settings(changes)
-                self.settings_result = "Saved."
-            except Exception as exc:  # noqa: BLE001
-                self.settings_result = f"Couldn't apply: {exc}"
-                logger.warning("settings apply failed: %s", exc)
+        except Exception as exc:  # noqa: BLE001
+            self.settings_result = f"Couldn't apply: {exc}"
+            logger.warning("settings apply failed: %s", exc)
         self._publish_state()
 
-    def apply_settings(self, changes: dict) -> None:
-        """Save validated settings and put them into effect on connected
-        controllers without a restart."""
+    def _check_changeable(self, changes: dict, mac: Optional[str]) -> None:
+        """Raise ValueError if a change needs a controller that isn't on."""
+        needs = [k for k in changes if settings_mod.SETTINGS[k].needs_pro2]
+        if needs and not any(
+            w.is_connected() and w.controller.product_id == P.PRO_CONTROLLER2_PID
+            and (mac is None or w.entry.mac.upper() == mac.upper())
+            for w in self.workers
+        ):
+            raise ValueError(f"{needs[0]} can only be changed while the "
+                             "Pro Controller 2 is connected")
+
+    def apply_settings(self, changes: dict, mac: Optional[str] = None) -> None:
+        """Save validated settings, for every controller or just ``mac``, and
+        put them into effect without a restart. Settings not handled here
+        (mouse, idle sleep) are read from config as they're used."""
         if not changes:
             return
-        before = settings_mod.current(self.config)
-        for key, value in changes.items():
-            setattr(self.config, key, value)
+        self._check_changeable(changes, mac)
+        self.config.change_settings(changes, mac)
         self.config.save()
-        changed = {k for k in changes if before.get(k) != changes[k]}
-        if changed:
-            logger.info("settings changed: %s", ", ".join(
-                f"{k}={changes[k]}" for k in sorted(changed)))
+        logger.info("settings changed%s: %s", f" for {mac}" if mac else "",
+                    ", ".join(f"{k}={v}" for k, v in sorted(changes.items())))
 
-        if changed & {"stick_deadzone_left", "stick_deadzone_right"}:
-            zones = stick_deadzones(self.config)
-            for worker in self.workers:
-                if worker.controller is not None:
-                    worker.controller.stick_deadzones = zones
+        for worker in self.workers:
+            ctrl = worker.controller if worker.is_connected() else None
+            if ctrl is not None:
+                ctrl.stick_deadzones = stick_deadzones(self.config, worker.entry.mac)
+                if ("enable_rumble" in changes
+                        and not self.config.setting("enable_rumble", worker.entry.mac)):
+                    ctrl.set_rumble(0.0, 0.0)
+            if changes.keys() & {"pro2_mic", "pro2_headphones"}:
+                worker.sync_audio(ctrl)
 
-        if changed & {"joycon_mouse", "joycon_mouse_lift_off", "joycon_single_sideways"}:
+        if "joycon_single_sideways" in changes:
             with self._joycon_pair_lock:
                 pairs = list(self._joycon_pairs.values())
             for pair in pairs:
-                pair.set_options(
-                    mouse=self.config.joycon_mouse,
-                    lift_off=self.config.joycon_mouse_lift_off,
-                    sideways=self.config.joycon_single_sideways,
-                )
-
-        if "pro2_mic" in changed:
-            for worker in self.workers:
-                ctrl = worker.controller
-                if self.config.pro2_mic:
-                    if ctrl is not None and ctrl.extended and worker.is_connected():
-                        mic = self.headset_mic_for(worker.entry.mac)
-                        if mic is not None:
-                            ctrl.mic_callback = mic.feed
-                else:
-                    if ctrl is not None:
-                        ctrl.mic_callback = None
-                    self.close_headset_mic(worker.entry.mac)
-
-        if "pro2_headphones" in changed:
-            for worker in self.workers:
-                ctrl = worker.controller
-                if self.config.pro2_headphones:
-                    if ctrl is not None and worker.is_connected():
-                        worker._start_headphones(ctrl)
-                else:
-                    self.close_headphones(worker.entry.mac)
+                pair.set_sideways(self.config.joycon_single_sideways)
 
     def _check_joycon_request(self) -> None:
         """Pick up a split/join written by `python -m ngc joycons ...`."""
@@ -1296,6 +1312,8 @@ class Bridge:
                         battery_mv=mv,
                         battery_current_raw=ctrl.battery_current_raw if ctrl else None,
                         temperature_c=ctrl.temperature_c if ctrl else None,
+                        settings=settings_mod.current(self.config, entry.mac),
+                        own_settings=sorted(self.config.overrides(entry.mac)),
                     )
                 )
             if self._stop.is_set():

@@ -35,7 +35,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from . import protocol as P
 from .gamepad import SwitchGamepad
@@ -139,8 +139,8 @@ class _Half:
 
 class JoyConPair:
     def __init__(self, button_map: dict, dsu: Optional["DSUServer"] = None,
-                 *, sideways: bool = True, mouse: bool = True,
-                 extra_dsu_slots=None, lift_off: int = 1000):
+                 *, setting: Callable[[str, Optional[str]], Any], sideways: bool = True,
+                 extra_dsu_slots=None):
         # Assigned by the bridge when the first half connects (see
         # Bridge.claim_player) and released once both halves are gone.
         self.player: Optional[int] = None
@@ -148,8 +148,9 @@ class JoyConPair:
         self.button_map = button_map
         self.dsu = dsu
         self.sideways = sideways
-        self.mouse_enabled = mouse
-        self.lift_off = lift_off
+        # Config.setting: (key, MAC) -> value. Mouse and rumble settings are
+        # looked up as they're used, so changes apply straight away.
+        self._setting = setting
         self.gamepad: Optional[SwitchGamepad] = None
         self.motion: Optional[MotionEvdev] = None
         # Which layout the current pad was created for: "pair", or LEFT /
@@ -209,21 +210,12 @@ class JoyConPair:
             self.gamepad.rumble_cb = self._on_rumble
             self._emit()
 
-    def set_options(self, *, mouse: bool, lift_off: int, sideways: bool) -> None:
-        """Apply changed settings while connected (see Bridge.apply_settings).
-        Turning mouse mode off hands a Joy-Con resting on a surface straight
-        back to the pad; changing sideways re-registers a lone Joy-Con's pad."""
+    def set_sideways(self, sideways: bool) -> None:
+        """Apply a changed sideways setting; re-registers a lone Joy-Con's pad."""
         with self._lock:
-            self.lift_off = lift_off
-            if self.mouse_enabled and not mouse:
-                for half in self._halves.values():
-                    half.surface = SurfaceSwitch()
-                for m in self._mice.values():
-                    m.release()
-            self.mouse_enabled = mouse
-            relayout = sideways != self.sideways
+            changed = sideways != self.sideways
             self.sideways = sideways
-        if relayout:
+        if changed:
             self.sync_device()
 
     def detach(self, ctrl: "SwitchController", relayout: bool = True) -> None:
@@ -260,8 +252,12 @@ class JoyConPair:
                 return
             half.buttons = report.buttons & _SIDE_BUTTONS[side]
             half.stick = (lx, ly) if side == LEFT else (rx, ry)
-            if self.mouse_enabled:
+            if self._setting("joycon_mouse", ctrl.mac):
                 self._update_mouse(half, report.raw, now)
+            elif half.surface.active:
+                # Turned off while resting on a surface: back to the pad.
+                half.surface = SurfaceSwitch()
+                self._mouse_for(side).release()
             self._emit()
             # Into the emulator frame for how the half is held: upright as one
             # side of a pair (or alone with sideways mode off), else sideways.
@@ -390,7 +386,8 @@ class JoyConPair:
                         (_stick_to_dsu(lx), _stick_to_dsu(ly), 128, 128), (lt, 0))
 
     def _update_mouse(self, half: _Half, raw: bytes, now: float) -> None:
-        if half.surface.update(on_surface(raw, self.lift_off), now):
+        mac = half.ctrl.mac
+        if half.surface.update(on_surface(raw, self._setting("joycon_mouse_lift_off", mac)), now):
             logger.info("Joy-Con %s %s", half.side,
                         "on a surface: mouse" if half.surface.active else "lifted: controller")
             mouse = self._mouse_for(half.side)
@@ -408,6 +405,8 @@ class JoyConPair:
             bool(half.buttons & middle),
             half.stick[1],
             now,
+            speed=self._setting("joycon_mouse_speed", mac) / 100.0,
+            scroll_speed=self._setting("joycon_scroll_speed", mac) / 100.0,
         )
 
     def _mouse_for(self, side: str) -> OpticalMouse:
@@ -471,6 +470,7 @@ class JoyConPair:
             if not ctrl.is_connected:
                 continue
             try:
-                ctrl.set_rumble(strong, weak)
+                if self._setting("enable_rumble", ctrl.mac):
+                    ctrl.set_rumble(strong, weak)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("rumble failed for %s: %s", ctrl.mac, exc)

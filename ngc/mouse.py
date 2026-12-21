@@ -126,7 +126,9 @@ class OpticalMouse:
         self._last_at = None
 
     def update(self, raw: bytes, left: bool, right: bool, middle: bool,
-               scroll_y: float, now: float) -> None:
+               scroll_y: float, now: float, speed: float = 1.0,
+               scroll_speed: float = 1.0) -> None:
+        """``speed`` / ``scroll_speed`` scale the pointer and stick scrolling."""
         changed = False
 
         pos = (_u16(raw, 16), _u16(raw, 18))
@@ -135,7 +137,7 @@ class OpticalMouse:
                 raw_delta = _delta_u16(pos[axis], self._prev[axis])
                 if abs(raw_delta) <= DEADZONE:
                     continue
-                self._frac[axis] += raw_delta * SENSITIVITY
+                self._frac[axis] += raw_delta * SENSITIVITY * speed
                 step = max(-MAX_STEP, min(MAX_STEP, int(self._frac[axis])))
                 if step:
                     self._frac[axis] -= step
@@ -150,17 +152,17 @@ class OpticalMouse:
                 self._buttons[code] = value
                 changed = True
 
-        changed |= self._scroll(scroll_y, now)
+        changed |= self._scroll(scroll_y, now, scroll_speed)
         if changed:
             self.ui.syn()
 
-    def _scroll(self, y: float, now: float) -> bool:
+    def _scroll(self, y: float, now: float, speed: float = 1.0) -> bool:
         dt = 0.0 if self._last_at is None else min(0.1, now - self._last_at)
         self._last_at = now
         if abs(y) <= SCROLL_DEADZONE or dt <= 0.0:
             return False
         norm = min(1.0, (abs(y) - SCROLL_DEADZONE) / (1.0 - SCROLL_DEADZONE))
-        lines = (1.0 if y > 0 else -1.0) * (norm ** SCROLL_CURVE) * SCROLL_MAX_LINES_PER_S * dt
+        lines = (1.0 if y > 0 else -1.0) * (norm ** SCROLL_CURVE) * SCROLL_MAX_LINES_PER_S * speed * dt
         # Two accumulators over the same motion: hi-res readers get 1/120ths
         # of a line, legacy REL_WHEEL readers whole lines.
         self._wheel_hires += lines * 120.0

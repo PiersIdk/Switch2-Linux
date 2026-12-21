@@ -11,8 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from evdev import ecodes
 
-from ngc import settings as S
+from ngc import bridge as B, joycon, mouse, protocol as P, settings as S
 from ngc.back_buttons import BackButtons
 from ngc.config import Config
 
@@ -70,11 +71,13 @@ def _cli(tmp_path, *args):
 
 
 def test_cli_settings_offline(tmp_path):
-    out = _cli(tmp_path, "settings", "set", "stick_deadzone_right", "15", "pro2_mic", "off")
+    out = _cli(tmp_path, "settings", "set", "stick_deadzone_right", "15",
+               "pro2_headphones", "off")
     assert out.returncode == 0, out.stdout + out.stderr
     data = json.loads((tmp_path / "nso-gc" / "config.json").read_text())
     assert data["stick_deadzone_right"] == 15
-    assert data["pro2_mic"] is False
+    assert data["pro2_headphones"] is False
+    assert _cli(tmp_path, "settings", "set", "pro2_mic", "off").returncode == 1  # needs the controller on
     bad = _cli(tmp_path, "settings", "set", "stick_deadzone_right", "99")
     assert bad.returncode == 1
     shown = _cli(tmp_path, "settings")
@@ -89,37 +92,252 @@ def test_cli_backbutton_offline(tmp_path):
     assert _cli(tmp_path, "backbutton", "assign", "GL").returncode == 1  # needs the service
 
 
-def test_bridge_apply_settings_live(monkeypatch):
-    from ngc import bridge as B
+PRO, LEFT_JC, RIGHT_JC = "AA:AA:AA:AA:AA:AA", "BB:BB:BB:BB:BB:BB", "CC:CC:CC:CC:CC:CC"
 
-    cfg = Config()
-    monkeypatch.setattr(cfg, "save", lambda: None)
-    closed = []
 
-    class FakeWorker:
-        def __init__(self, mac):
-            self.entry = SimpleNamespace(mac=mac)
-            self.controller = SimpleNamespace(stick_deadzones=(0.0, 0.0), extended=True,
-                                              mic_callback=lambda *_: None)
+def test_cli_per_controller_offline(tmp_path):
+    path = tmp_path / "nso-gc" / "config.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"controllers": [{"mac": PRO, "player": 1}]}))
+    assert _cli(tmp_path, "settings", "--mac", PRO.lower(), "set",
+                "stick_deadzone_left", "12").returncode == 0
+    assert json.loads(path.read_text())["controllers"][0]["settings"] == {"stick_deadzone_left": 12}
+    assert _cli(tmp_path, "settings", "get", "stick_deadzone_left").stdout.strip() == "0"
+    assert _cli(tmp_path, "settings", "--mac", PRO, "get", "stick_deadzone_left").stdout.strip() == "12"
+    assert _cli(tmp_path, "settings", "--mac", PRO, "set",
+                "stick_deadzone_left", "default").returncode == 0
+    assert json.loads(path.read_text())["controllers"][0]["settings"] == {}
+    assert _cli(tmp_path, "settings", "--mac", LEFT_JC, "set", "idle_sleep_s", "5").returncode == 1
 
-        def is_connected(self):
-            return True
 
-    class FakePair:
-        def set_options(self, **kw):
-            self.options = kw
+def test_validate_and_parse_request():
+    assert S.parse_request('{"joycon_mouse_speed": 150}') == (None, {"joycon_mouse_speed": 150})
+    assert S.parse_request(json.dumps({"controller": PRO.lower(), "changes": {"pro2_mic": None}})) \
+        == (PRO, {"pro2_mic": None})
+    for bad in ('{"idle_sleep_s": 1e999}', "[]", "nonsense", b"\xff\xfe\xfa",
+                '{"controller": "AA", "changes": {"joycon_single_sideways": true}}'):
+        with pytest.raises(ValueError):
+            S.parse_request(bad)
 
-    bridge = B.Bridge.__new__(B.Bridge)
-    bridge.config = cfg
-    bridge.workers = [FakeWorker("AA"), FakeWorker("BB")]
-    bridge._joycon_pairs = {"pair": FakePair()}
-    bridge._joycon_pair_lock = __import__("threading").Lock()
-    bridge.close_headset_mic = lambda mac: closed.append(mac)
 
-    bridge.apply_settings(S.validate({"stick_deadzone_left": 10, "pro2_mic": False,
-                                      "joycon_mouse": False}))
-    for w in bridge.workers:
-        assert w.controller.stick_deadzones == (0.10, 0.0)
-        assert w.controller.mic_callback is None
-    assert closed == ["AA", "BB"]
-    assert bridge._joycon_pairs["pair"].options["mouse"] is False
+class FakeCtrl:
+    has_headphone_out = extended = True
+    is_connected = True
+    battery_mv = 0
+    name = "fake"
+
+    def __init__(self, mac, product_id=P.PRO_CONTROLLER2_PID, during_connect=None):
+        self.mac, self.product_id = mac, product_id
+        self.att = SimpleNamespace(mtu=512)
+        self.mic_callback = None
+        self.stick_deadzones = (0.0, 0.0)
+        self.rumble = []
+        self.enabled = 0
+        self._during_connect = during_connect
+
+    def initialize(self, player):
+        pass
+
+    def enable_headphones(self):
+        self.enabled += 1
+        if self._during_connect:
+            self._during_connect()
+
+    def write_audio_packet(self, packet):
+        pass
+
+    def set_rumble(self, strong, weak):
+        self.rumble.append((strong, weak))
+
+    def close(self):
+        pass
+
+
+class FakeAudio:
+    def __init__(self, *_):
+        self.closed = False
+
+    def feed(self, *_):
+        assert not self.closed
+
+    def attach(self, send):
+        pass
+
+    def detach(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def bridge(monkeypatch):
+    from ngc import headphones, headset_mic
+
+    monkeypatch.setattr(Config, "save", lambda self: None)
+    for mod, names in ((headset_mic, ("VirtualMic", "HeadsetMic")),
+                       (headphones, ("VirtualSpeaker", "HeadphoneStream"))):
+        for name in names:
+            monkeypatch.setattr(mod, name, FakeAudio)
+    cfg = Config(controllers=[{"mac": m, "player": i + 1, "bonded": True}
+                              for i, m in enumerate((PRO, LEFT_JC, RIGHT_JC))],
+                 adapter_mac="00:00:00:00:00:00")
+    b = B.Bridge(cfg)
+    monkeypatch.setattr(b, "_publish_state", lambda: None)
+    b.workers = [B._Worker(e, cfg, b._stop, b.hub) for e in cfg.entries()]
+    for w in b.workers:
+        monkeypatch.setattr(w, "_ensure_gamepad", lambda ctrl: None)
+    return b
+
+
+def test_mic_only_changes_while_connected(bridge):
+    with pytest.raises(ValueError, match="connected"):
+        bridge.apply_settings({"pro2_mic": False}, PRO)
+    assert bridge.config.setting("pro2_mic", PRO) is True
+    worker = bridge.workers[0]
+    ctrl = FakeCtrl(PRO)
+    assert worker.activate(ctrl)
+    assert ctrl.mic_callback and ctrl.enabled == 1  # not enabled twice
+    with pytest.raises(ValueError):
+        bridge.apply_settings({"pro2_mic": False}, LEFT_JC)
+    bridge.apply_settings({"pro2_mic": False}, PRO)
+    assert ctrl.mic_callback is None and not bridge._headset_mics
+    bridge.apply_settings({"pro2_mic": None}, PRO)
+    assert ctrl.mic_callback and PRO in bridge._headset_mics
+
+
+def test_headphones_toggle_live(bridge):
+    ctrl = FakeCtrl(PRO)
+    assert bridge.workers[0].activate(ctrl)
+    bridge.apply_settings({"pro2_headphones": False})
+    assert not bridge._headphones and bridge._headset_mics
+    bridge.apply_settings({"pro2_headphones": True})
+    assert PRO in bridge._headphones and ctrl.enabled == 2
+
+
+def test_change_while_connecting_is_picked_up(bridge):
+    other = FakeCtrl(RIGHT_JC)  # a second Pro 2, already on
+    assert bridge.workers[2].activate(other)
+    ctrl = FakeCtrl(PRO, during_connect=lambda: bridge.apply_settings(
+        {"pro2_mic": False, "stick_deadzone_left": 20}))
+    assert bridge.workers[0].activate(ctrl)
+    assert ctrl.mic_callback is None and other.mic_callback is None
+    assert ctrl.stick_deadzones == (0.2, 0.0)
+    assert not bridge._headset_mics
+
+
+def test_late_mic_report_after_close_is_ignored():
+    from ngc.headset_mic import HeadsetMic
+
+    try:
+        mic = HeadsetMic(SimpleNamespace(write=lambda pcm: None))
+    except OSError:
+        pytest.skip("libopus not installed")
+    mic.close()
+    for kind in (0x0F, 0x07):
+        mic.feed(bytes(13) + bytes([kind, 50]) + bytes(97))
+
+
+def test_per_controller_deadzone_and_rumble(bridge):
+    pro, left = FakeCtrl(PRO), FakeCtrl(LEFT_JC)
+    assert bridge.workers[0].activate(pro) and bridge.workers[1].activate(left)
+    bridge.apply_settings({"stick_deadzone_left": 5})
+    bridge.apply_settings({"stick_deadzone_left": 20, "enable_rumble": False}, PRO)
+    assert pro.stick_deadzones == (0.20, 0.0) and left.stick_deadzones == (0.05, 0.0)
+    assert pro.rumble == [(0.0, 0.0)]  # stops anything already buzzing
+    bridge.workers[0]._on_rumble(1, 1)
+    bridge.workers[1]._on_rumble(1, 1)
+    assert pro.rumble == [(0.0, 0.0)] and left.rumble == [(1, 1)]
+
+
+def test_idle_sleep_reads_live(bridge):
+    bridge.apply_settings({"idle_sleep_s": 60}, PRO)
+    assert bridge.workers[0]._idle_sleep_s() == 60
+    assert bridge.workers[1]._idle_sleep_s() == 300
+
+
+class FakeUI:
+    def __init__(self, *_, **__):
+        self.events = []
+
+    def write(self, kind, code, value):
+        self.events.append((code, value))
+
+    def syn(self):
+        pass
+
+    def total(self, code):
+        return sum(v for c, v in self.events if c == code)
+
+
+def _raw(x, lift=150):
+    raw = bytearray(63)
+    raw[16:18] = (x & 0xFFFF).to_bytes(2, "little")
+    raw[20:22] = (500).to_bytes(2, "little")
+    raw[22:24] = lift.to_bytes(2, "little")
+    return bytes(raw)
+
+
+def test_mouse_speeds(monkeypatch):
+    monkeypatch.setattr(mouse, "UInput", FakeUI)
+
+    def run(**speeds):
+        m = mouse.OpticalMouse("test")
+        for i in range(101):
+            m.update(_raw(i * 100), False, False, False, 1.0, i * 0.01, **speeds)
+        return m.ui.total(ecodes.REL_X), m.ui.total(ecodes.REL_WHEEL_HI_RES)
+
+    x, wheel = run()
+    x2, wheel2 = run(speed=2.0, scroll_speed=0.5)
+    assert x == pytest.approx(1500, abs=2) and x2 == pytest.approx(3000, abs=2)
+    assert wheel == pytest.approx(1440, abs=2) and wheel2 == pytest.approx(720, abs=2)
+
+
+def test_joycon_mouse_settings_live_per_joycon(bridge, monkeypatch):
+    monkeypatch.setattr(mouse, "UInput", FakeUI)
+    now = [0.0]
+    monkeypatch.setattr(joycon.time, "monotonic", lambda: now[0])
+    pair = bridge.joycon_pair_for(None)
+    monkeypatch.setattr(pair, "_ensure_device", lambda: None)
+    pair.gamepad = SimpleNamespace(update=lambda *a: None, rumble_cb=None)
+    halves = {}
+    for side, mac, pid in (("left", LEFT_JC, P.JOYCON2_LEFT_PID), ("right", RIGHT_JC, P.JOYCON2_RIGHT_PID)):
+        ctrl = FakeCtrl(mac, pid)
+        ctrl.calibrated_input = lambda report: ((0.0, 0.0), (0.0, 0.0), 0, 0)
+        pair.attach(ctrl)
+        halves[side] = ctrl
+    x = [0]
+
+    def slide(n):
+        for _ in range(n):
+            now[0] += 0.01
+            x[0] += 100
+            for ctrl in halves.values():
+                pair.on_input(ctrl, P.InputReport.parse(_raw(x[0])))
+
+    slide(120)
+    assert set(pair._mice) == {"left", "right"}
+    bridge.apply_settings({"joycon_mouse_speed": 200}, RIGHT_JC)
+    before = {s: m.ui.total(ecodes.REL_X) for s, m in pair._mice.items()}
+    slide(100)
+    moved = {s: m.ui.total(ecodes.REL_X) - before[s] for s, m in pair._mice.items()}
+    assert moved["left"] == pytest.approx(1500, abs=2)
+    assert moved["right"] == pytest.approx(3000, abs=2)
+    bridge.apply_settings({"joycon_mouse": False}, LEFT_JC)
+    slide(1)
+    assert not pair._halves["left"].surface.active and pair._halves["right"].surface.active
+    bridge.apply_settings({"enable_rumble": False}, LEFT_JC)
+    pair._on_rumble(1, 1)
+    assert (1, 1) not in halves["left"].rumble and (1, 1) in halves["right"].rumble
+
+
+def test_bad_request_doesnt_stop_the_loop(bridge, monkeypatch, tmp_path):
+    request = tmp_path / "settings-request"
+    monkeypatch.setattr(B, "SETTINGS_REQUEST_PATH", request)
+    for raw in (b'{"idle_sleep_s": 1e999}', b"\xff\xfe", b'{"pro2_mic": false}'):
+        request.write_bytes(raw)
+        bridge._check_settings_request()
+        assert bridge.settings_result.startswith("Not changed") and not request.exists()
+    request.write_text('{"idle_sleep_s": 30}')
+    bridge._check_settings_request()
+    assert bridge.settings_result == "Saved." and bridge.config.idle_sleep_s == 30

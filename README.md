@@ -284,7 +284,11 @@ saved to `~/.config/nso-gc/config.json` for the next start.
 ```bash
 python -m ngc settings                                  # list every setting
 python -m ngc settings set stick_deadzone_left 8        # 8% radial deadzone
+python -m ngc settings set joycon_mouse_speed 150       # faster pointer
 python -m ngc settings set pro2_mic off pro2_headphones off
+python -m ngc settings --mac AA:BB:CC:DD:EE:FF          # one controller's settings
+python -m ngc settings --mac AA:BB:CC:DD:EE:FF set stick_deadzone_left 12
+python -m ngc settings --mac AA:BB:CC:DD:EE:FF set stick_deadzone_left default
 python -m ngc backbutton set GL A                       # GL acts as A
 python -m ngc backbutton assign GR                      # press the button GR should copy
 python -m ngc backbutton clear                          # both back to paddles
@@ -300,15 +304,24 @@ python -m ngc pairing start                             # 60 s pairing window
 | `joycon_single_sideways` | `true`  | a lone Joy-Con becomes a sideways pad |
 | `joycon_mouse`           | `true`  | automatic Joy-Con mouse mode |
 | `joycon_mouse_lift_off`  | `1000`  | LOD below which a Joy-Con counts as on a surface |
-| `enable_rumble`          | `true`  | rumble (applies when a controller next connects) |
+| `joycon_mouse_speed`     | `100`   | Joy-Con mouse pointer speed, % (10-500) |
+| `joycon_scroll_speed`    | `100`   | Joy-Con mouse stick-scroll speed, % (10-500) |
+| `enable_rumble`          | `true`  | rumble |
 | `idle_sleep_s`           | `300`   | sleep a pad after this many idle seconds (0 = never) |
 
 Turning `pro2_mic` or `pro2_headphones` off removes that PipeWire device, so
 the desktop never switches to it automatically. Use this if you'd rather use
-another headset.
+another headset. `pro2_mic` can only be changed while a Pro Controller 2 is
+connected.
+
+Values apply to every controller unless one has its own, set with `--mac` (see
+`python -m ngc list` for the addresses). Everything except
+`joycon_single_sideways` can be set per controller; the Left and Right Joy-Con
+each have their own address. `default` goes back to the shared value.
 
 GUIs talk to the running service the same way: write a JSON object of
-changes to `~/.config/nso-gc/settings-request`, and read the current values
+changes to `~/.config/nso-gc/settings-request` (or, for one controller,
+`{"controller": "<MAC>", "changes": {...}}`), and read the current values
 and the outcome from `settings` / `settings_result` in
 `~/.config/nso-gc/state.json` (see `ngc/settings.py`).
 

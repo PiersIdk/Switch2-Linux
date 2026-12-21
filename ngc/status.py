@@ -27,6 +27,10 @@ class ControllerState:
     # controller's temperature in degrees C, when the controller reports them.
     battery_current_raw: Optional[int] = None
     temperature_c: Optional[float] = None
+    # Settings in effect for this controller, and which of them are its own
+    # rather than the shared values (see settings.py).
+    settings: dict = field(default_factory=dict)
+    own_settings: list = field(default_factory=list)
 
 
 @dataclass

@@ -124,6 +124,8 @@ class HeadsetMic:
         fragment = report[15:15 + FRAGMENT_LEN]
         kind = report[13] & FRAGMENT_KIND_MASK
         with self._lock:
+            if self._dec is None:
+                return  # closed while this report was on its way in
             if kind == FRAGMENT_START:
                 self._flush()
                 self._packet = bytearray(fragment)
