@@ -37,3 +37,42 @@ def test_pale_text_on_a_light_background_becomes_dark():
 def test_dark_text_on_a_dark_background_becomes_light():
     new = theme.fixed(_palette(theme.DARK, WindowText="#111111", Text="#111111"))
     assert theme.readable(new) and new.color(Role.Window) == QColor(theme.LIGHT[Role.Window])
+
+
+KDE = """[Colors:Button]
+BackgroundNormal=49, 50, 68
+ForegroundNormal=205, 214, 244
+[Colors:View]
+BackgroundNormal=30,30,46,70
+[Colors:Window]
+BackgroundNormal=24,24,37,%s
+ForegroundNormal=205, 214, 244
+"""
+KWIN = """[Effect-better-blur-dx]
+BlurMatching=true
+BlurNonMatching=false
+WindowClasses=kitty\\n/^org[.]kde[.](?!x$).+$/%s
+[Plugins]
+better_blur_dxEnabled=%s
+[Tiling][a][]
+padding=4
+"""
+
+
+@pytest.mark.parametrize("listed, on, glass", [
+    ("\\nswitch2-controllers", "true", True), ("\\n/^switch2-/", "true", True),
+    ("", "true", False), ("\\n/(/", "true", False), ("\\nswitch2-controllers", "false", False)])
+def test_see_through_kde_scheme(tmp_path, listed, on, glass):
+    (tmp_path / "kdeglobals").write_text(KDE % 115)
+    (tmp_path / "kwinrc").write_text(KWIN % (listed, on))
+    palette, colors = theme.kde_glass(QPalette(), tmp_path)
+    assert theme.readable(palette) and palette.color(Role.Window) == QColor(24, 24, 37)
+    assert (colors is not None) == glass
+    if colors:
+        assert colors == (QColor(24, 24, 37, 115), QColor(30, 30, 46, 70))
+
+
+def test_solid_or_missing_kde_scheme_is_left_to_qt(tmp_path):
+    assert theme.kde_glass(QPalette(), tmp_path) is None
+    (tmp_path / "kdeglobals").write_text(KDE % 255)
+    assert theme.kde_glass(QPalette(), tmp_path) is None

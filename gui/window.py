@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget,
@@ -16,6 +17,7 @@ from ngc.back_buttons import ASSIGNABLE, BACK_BUTTONS
 from . import installer
 from .backend import JOYCON_L, JOYCON_R, PRO2, Backend, Controller, Snapshot
 from .sticks import StickPreview
+from .theme import Glass
 from .widgets import Card, CheckBox, Row, label, setting_row
 
 STYLE = """
@@ -447,13 +449,18 @@ class PairDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, backend: Backend) -> None:
+    def __init__(self, backend: Backend, glass: Optional[Glass] = None) -> None:
         super().__init__()
         self.backend = backend
+        self._glass = glass
         self.setWindowTitle("Switch 2 Controllers")
         self.resize(940, 680)
         self.setMinimumSize(QSize(760, 480))
-        self.setStyleSheet(STYLE)
+        style = STYLE
+        if glass is not None:
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            style += "#card, #banner { background: rgba(%d, %d, %d, %d); }" % glass.card.getRgb()
+        self.setStyleSheet(style)
 
         self.add = QPushButton("Add controller…")
         self.add.clicked.connect(self._pair)
@@ -507,6 +514,14 @@ class MainWindow(QMainWindow):
         backend.updated.connect(self.refresh)
         backend.message.connect(self._message)
         backend.refresh()
+
+    def paintEvent(self, event) -> None:
+        if self._glass is None:
+            super().paintEvent(event)
+            return
+        p = QPainter(self)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        p.fillRect(event.rect(), self._glass.window)
 
     @property
     def needs_setup(self) -> bool:

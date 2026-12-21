@@ -134,6 +134,10 @@ Setup leaves Steam alone. If controllers won't connect, close Steam and turn off
 its Bluetooth scanning on the app's Service page (shown if Steam has saved that
 setting).
 
+On KDE with a see-through colour scheme and the Better Blur DX effect, add
+`switch2-controllers` to the effect's window class list and reopen the app to
+make its window glass too. Otherwise the window stays solid.
+
 ### From a terminal
 
 This also installs the optional [Decky plugin](decky/) and
