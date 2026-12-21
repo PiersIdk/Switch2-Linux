@@ -1,0 +1,17 @@
+.venv/
+.venv*/
+__pycache__/
+*.pyc
+references/
+controller_memory.bin
+*.log
+*.bak
+*.bak.*
+config.json
+decky/**/node_modules/
+decky/**/*.zip
+captures/
+
+# Claude Code
+CLAUDE.md
+.claude/
