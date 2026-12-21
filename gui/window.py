@@ -15,6 +15,7 @@ from ngc.back_buttons import ASSIGNABLE, BACK_BUTTONS
 
 from . import installer
 from .backend import JOYCON_L, JOYCON_R, PRO2, Backend, Controller, Snapshot
+from .sticks import StickPreview
 from .widgets import Card, CheckBox, Row, label, setting_row
 
 STYLE = """
@@ -121,8 +122,15 @@ class ControllerPage(Page):
         self.back_rows: list[BackButtonRow] = []
         self.mic_row = self.pair_button = None
 
-        self.settings_card(backend, "Sticks", STICKS.get(
+        card = self.settings_card(backend, "Sticks", STICKS.get(
             c.kind, ["stick_deadzone_left", "stick_deadzone_right"]), c.mac)
+        sliders = {row.key.rsplit("_", 1)[1]: row for row in self.rows}
+        self.preview = StickPreview(backend.sticks, c.mac,
+                                    {side: row.value for side, row in sliders.items()})
+        for row in sliders.values():
+            row.spin.valueChanged.connect(self.preview.redraw)
+        card.box.insertWidget(1, self.preview)
+        self._was_connected = False
         if c.kind == PRO2:
             card = self.card("Back buttons")
             card.add(label("These apply to every Pro Controller 2.", "help"))
@@ -154,6 +162,12 @@ class ControllerPage(Page):
         if c.connected:
             text = f"Player {c.player} · {text}"
         self.subtitle.setText(f"{text} · {c.mac}")
+        if c.connected != self._was_connected:
+            self._was_connected = c.connected
+            self.preview.set_connected(c.connected)
+        window = self.window()
+        if c.connected and window.isVisible() and not window.isMinimized():
+            self.backend.sticks.watch(c.mac)
         for row in self.rows:
             row.update_from(c)
         for row in self.back_rows:

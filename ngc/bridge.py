@@ -27,7 +27,8 @@ from bleak.exc import BleakDBusError
 from . import att
 from . import protocol as P
 from .client import (
-    BACK_BUTTON_REQUEST_PATH, JOYCON_REQUEST_PATH, PAIR_REQUEST_PATH, REMOVE_REQUEST_PATH,
+    BACK_BUTTON_REQUEST_PATH, JOYCON_REQUEST_PATH, MONITOR_REQUEST_PATH, PAIR_REQUEST_PATH,
+    REMOVE_REQUEST_PATH,
 )
 from .config import CONFIG_DIR, Config, ControllerEntry, detect_adapter
 from .device import SwitchController
@@ -36,6 +37,7 @@ from .dsu import DSUServer
 from .gamepad import JOYCON_PAIR_BUTTON_MAP, SwitchGamepad
 from .imu_frame import to_dsu, upright
 from .joycon import JoyConPair
+from .monitor import StickMonitor
 from .scanner import _parse_manufacturer
 from . import settings as settings_mod
 from .settings import SETTINGS_REQUEST_PATH
@@ -1029,6 +1031,7 @@ class Bridge:
         self._headphone_numbers: dict[str, int] = {}
         # Last settings request's outcome, for GUIs (see settings.py).
         self.settings_result: str = ""
+        self.stick_monitor = StickMonitor()
         self.settings_count = 0  # requests handled, so a client can tell its own is done
         self._players: dict[object, int] = {}
         self._players_lock = threading.Lock()
@@ -1194,6 +1197,27 @@ class Bridge:
                 self._check_settings_request()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("settings request failed: %s", exc)
+            try:
+                self._check_monitor_request()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("stick preview request failed: %s", exc)
+
+    def _check_monitor_request(self) -> None:
+        """Start, keep up or stop sending sticks to the settings app."""
+        now = time.monotonic()
+        try:
+            raw = MONITOR_REQUEST_PATH.read_bytes()
+            MONITOR_REQUEST_PATH.unlink()
+        except OSError:
+            raw = b""
+        try:
+            if raw:
+                self.stick_monitor.handle_request(raw, now)
+        finally:
+            for worker in list(self.workers):
+                ctrl = worker.controller
+                if ctrl is not None:
+                    ctrl.stick_monitor = self.stick_monitor.sender_for(worker.entry.mac, now)
 
     def _check_settings_request(self) -> None:
         """Pick up a settings change (a JSON object) from a GUI or

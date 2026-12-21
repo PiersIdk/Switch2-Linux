@@ -309,7 +309,7 @@ sniffed from a console) are in [docs/headset-audio.md](docs/headset-audio.md).
 ## Settings app
 
 A desktop app for pairing controllers and changing their settings, with a page
-for each controller. It needs PySide6 (`requirements-gui.txt`):
+for each controller and a live view of its sticks and deadzones. It needs PySide6 (`requirements-gui.txt`):
 
 ```bash
 python -m gui

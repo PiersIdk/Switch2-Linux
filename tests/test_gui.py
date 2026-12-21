@@ -79,6 +79,22 @@ def test_pair_change_and_remove(running, app, window, monkeypatch):
     row.reset.click()
     assert _until(app, lambda: ctrl.stick_deadzones == (0.0, 0.0) and row.spin.value() == 0)
 
+    # The preview: raw stick from the service, deadzone from the slider.
+    assert _until(app, lambda: ctrl.stick_monitor is not None)
+    assert ctrl.stick_monitor is not None
+    time.sleep(0.05)
+    ctrl.stick_monitor((0.6, 0.0), (0.0, -1.0))
+    dial = page.preview.dials["left"]
+    assert _until(app, lambda: dial.position is not None)
+    assert dial.position == pytest.approx((0.6, 0.0)) and dial.output == dial.position
+    row.slider.setValue(20)
+    assert dial.output == pytest.approx((0.5, 0.0)) and "60% → 50%" in page.preview.texts["left"].text()
+    assert page.preview.texts["right"].text() == "Right: 100% → 100%"
+    window.list.setCurrentRow(1)  # another page: the service stops sending by itself
+    assert _until(app, lambda: ctrl.stick_monitor is None)
+    window.list.setCurrentRow(0)
+    assert _until(app, lambda: ctrl.stick_monitor is not None)
+
     mic = _row(page, "pro2_mic")
     assert mic.isEnabled()
     mic.box.click()

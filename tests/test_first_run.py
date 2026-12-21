@@ -50,6 +50,7 @@ class FakeCtrl:
         self.att = SimpleNamespace(mtu=512, dst_type=None, _connect_once=lambda *a: (True, "ok"))
         self.is_connected = True
         self.last_button_at = time.monotonic()
+        self.stick_monitor = None
 
     def initialize(self, player):
         pass
@@ -71,7 +72,8 @@ def running(monkeypatch, tmp_path):
     monkeypatch.setattr(status, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(status, "STATE_PATH", tmp_path / "state.json")
     for name in ("PAIR_REQUEST_PATH", "SETTINGS_REQUEST_PATH", "BACK_BUTTON_REQUEST_PATH",
-                 "JOYCON_REQUEST_PATH", "HEADSET_REQUEST_PATH", "REMOVE_REQUEST_PATH"):
+                 "JOYCON_REQUEST_PATH", "HEADSET_REQUEST_PATH", "REMOVE_REQUEST_PATH",
+                 "MONITOR_REQUEST_PATH"):
         for module in (B, client, settings):
             if hasattr(module, name):
                 monkeypatch.setattr(module, name, tmp_path / name)

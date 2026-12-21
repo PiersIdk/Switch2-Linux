@@ -56,6 +56,9 @@ class SwitchController:
         # Left / right radial deadzones as 0..1 of full tilt (set by the bridge
         # from config's stick_deadzone_* and updated live, see settings.py).
         self.stick_deadzones: tuple[float, float] = (0.0, 0.0)
+        # Called with both sticks before the deadzone, while the settings app is
+        # showing them (see monitor.py).
+        self.stick_monitor: Optional[Callable] = None
         self.battery_mv: Optional[int] = None
         # Latest extras from the normal report (see InputReport): battery
         # current (raw, sign/scale unconfirmed), temperature, magnetometer.
@@ -602,6 +605,9 @@ class SwitchController:
         """Return (left_xy, right_xy floats, lt, rt 0-255) from a report."""
         lx, ly = self.left_calib.apply(report.left_stick_raw) if self.left_calib else (0.0, 0.0)
         rx, ry = self.right_calib.apply(report.right_stick_raw) if self.right_calib else (0.0, 0.0)
+        monitor = self.stick_monitor  # may be cleared by another thread
+        if monitor is not None:
+            monitor((lx, ly), (rx, ry))
         dz_left, dz_right = self.stick_deadzones
         lx, ly = radial_deadzone(lx, ly, dz_left)
         rx, ry = radial_deadzone(rx, ry, dz_right)

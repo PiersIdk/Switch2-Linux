@@ -18,6 +18,7 @@ from ngc.config import Config
 
 from . import installer
 from .installer import SERVICE, systemctl
+from .sticks import StickListener
 
 POLL_MS = 500
 SERVICE_POLL_MS = 3000
@@ -142,6 +143,7 @@ class Backend(QObject):
         # systemctl polling mustn't wait behind a slow request.
         self._poll_pool = QThreadPool(self)
         self._poll_pool.setMaxThreadCount(1)
+        self.sticks = StickListener(self)
         self._finished.connect(lambda callback, result: callback(result))
         self._progress.connect(self._set_busy)
         self._timer = QTimer(self, interval=POLL_MS)
@@ -157,6 +159,7 @@ class Backend(QObject):
         self._service_timer.stop()
         self._pool.waitForDone(5000)
         self._poll_pool.waitForDone(5000)
+        self.sticks.close()
 
     def refresh(self) -> None:
         self.now = snapshot(self.setup.installed)

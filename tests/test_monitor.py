@@ -1,0 +1,51 @@
+"""Streaming sticks to the settings app's preview.
+
+Run with: python -m pytest tests
+"""
+
+import json
+import socket
+import time
+
+import pytest
+
+from ngc import protocol as P
+from ngc.device import SwitchController
+from ngc.monitor import SAMPLE, VALID_S, StickMonitor
+
+MAC = "AA:BB:CC:DD:EE:FF"
+
+
+def test_sends_sticks_before_the_deadzone_and_expires(tmp_path):
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.setblocking(False)
+    path = str(tmp_path / "s")
+    sock.bind(path)
+    monitor = StickMonitor()
+    monitor.handle_request(json.dumps({"controller": MAC.lower(), "socket": path}).encode(), 100.0)
+    assert monitor.sender_for("11:11:11:11:11:11", 101.0) is None
+    assert monitor.sender_for(MAC, 100.0 + VALID_S) is None
+
+    ctrl = SwitchController(MAC, "00:00:00:00:00:00")
+    ctrl.left_calib = ctrl.right_calib = P.StickCalibration((2000, 2000), (1000, 1000), (1000, 1000))
+    ctrl.stick_deadzones = (0.5, 0.0)
+    ctrl.stick_monitor = monitor.sender_for(MAC, 101.0)
+    report = P.InputReport.parse(bytes(63))
+    report.left_stick_raw, report.right_stick_raw = (2400, 2000), (2000, 1500)
+    left, right, _, _ = ctrl.calibrated_input(report)
+    assert left == (0.0, 0.0)
+    assert SAMPLE.unpack(sock.recv(64)) == pytest.approx((0.4, 0.0, 0.0, -0.5))
+
+    for _ in range(50):  # reports come far faster than the preview needs
+        ctrl.calibrated_input(report)
+    with pytest.raises(BlockingIOError):
+        sock.recv(64)
+    sock.close()
+    time.sleep(0.05)
+    ctrl.calibrated_input(report)  # the app has gone: input carries on
+
+
+def test_bad_requests():
+    for raw in (b"x", b"[]", b"{}", b'{"controller": 1, "socket": "x"}', b"\xff"):
+        with pytest.raises(ValueError):
+            StickMonitor().handle_request(raw, 0.0)

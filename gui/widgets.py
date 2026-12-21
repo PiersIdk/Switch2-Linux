@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QPainter, QPalette, QPen
@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
 from ngc import settings as S
 from ngc.config import Config
 
-from .backend import Backend
+if TYPE_CHECKING:
+    from .backend import Backend
 
 _DEFAULTS = Config()
 
