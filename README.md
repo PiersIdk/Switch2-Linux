@@ -111,6 +111,35 @@ Key design choices:
 
 ## Install
 
+### With the app
+
+An AppImage isn't published yet, so for now this runs from a checkout. It needs
+PySide6 to open (`requirements-gui.txt`), and `curl` and a C compiler for the
+first setup:
+
+```bash
+git clone https://github.com/PiersIdk/Switch2-Linux.git
+cd Switch2-Linux
+python3 -m gui
+```
+
+Click **Set up**. It copies the app and its own Python to
+`~/.local/share/switch2-controllers`, installs and starts the `nso-gc` user
+service, and adds **Switch 2 Controllers** to your app menu. The checkout can
+be deleted afterwards. Your password is only asked for if your user can't
+already use `/dev/uinput`. Updating and uninstalling are done from the app too,
+and commands are available as
+`~/.local/share/switch2-controllers/switch2-controllers cli ...`.
+
+Setup leaves Steam alone. If controllers won't connect, close Steam and turn off
+its Bluetooth scanning on the app's Service page (shown if Steam has saved that
+setting).
+
+### From a terminal
+
+This also installs the optional [Decky plugin](decky/) and
+[emulator profiles](#emulator-integration-optional).
+
 1. Clone the repo somewhere permanent (the service runs from this folder, so
    don't delete or move it afterwards; if you do, run the installer again):
 
@@ -287,8 +316,8 @@ for each controller. It needs PySide6 (`requirements-gui.txt`):
 python -m gui
 ```
 
-It works while the service is running and applies changes straight away. The
-older GTK window is still what the app menu entry opens for now.
+Changes apply straight away while the service is running. If you installed with
+`scripts/install.sh`, the app menu entry still opens the older GTK window.
 
 ## Configuration
 

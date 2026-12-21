@@ -16,7 +16,9 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from ngc import client, config as config_mod, settings as S
 from ngc.config import Config
 
-SERVICE = "nso-gc.service"
+from . import installer
+from .installer import SERVICE, systemctl
+
 POLL_MS = 500
 SERVICE_POLL_MS = 3000
 
@@ -87,20 +89,11 @@ def snapshot(installed: bool) -> Snapshot:
                     {"pro2_back_buttons": config.pro2_back_buttons})
 
 
-def _systemctl(*args: str, timeout: float = 30.0) -> tuple[bool, str]:
-    try:
-        r = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True,
-                           timeout=timeout)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
-    return r.returncode == 0, (r.stdout or r.stderr).strip()
-
-
 def service_action(action: str) -> tuple[bool, str]:
     """start / stop / restart / enable / disable the service."""
     if action in ("start", "restart"):
-        _systemctl("reset-failed", SERVICE)
-    ok, out = _systemctl(action, SERVICE)
+        systemctl("reset-failed", SERVICE)
+    ok, out = systemctl(action, SERVICE)
     return ok, "" if ok else f"Couldn't {action} the controller service: {out}"
 
 
@@ -134,18 +127,23 @@ class Backend(QObject):
     updated = Signal(object)          # Snapshot
     message = Signal(str, bool)       # text, is an error
     _finished = Signal(object, object)
+    _progress = Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
         self.now = Snapshot()
-        self.enabled = False          # starts at login
+        self.setup = installer.Status("current")
+        self.steam: Optional[bool] = None   # Steam's Bluetooth setting, if it has one
+        self.motion_blocked = False         # games may not read motion sensors
+        self.checked = False                # the above have been looked up
+        self.busy = ""                      # what setup is doing right now
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         # systemctl polling mustn't wait behind a slow request.
         self._poll_pool = QThreadPool(self)
         self._poll_pool.setMaxThreadCount(1)
-        self._installed = True
         self._finished.connect(lambda callback, result: callback(result))
+        self._progress.connect(self._set_busy)
         self._timer = QTimer(self, interval=POLL_MS)
         self._timer.timeout.connect(self.refresh)
         self._timer.start()
@@ -161,19 +159,21 @@ class Backend(QObject):
         self._poll_pool.waitForDone(5000)
 
     def refresh(self) -> None:
-        self.now = snapshot(self._installed)
+        self.now = snapshot(self.setup.installed)
         self.updated.emit(self.now)
 
     def _poll_service(self) -> None:
+        def check():
+            return (installer.status(), installer.steam_scanning(),
+                    installer.uinput_ready() and not installer.motion_rule_present())
+
         def done(result) -> None:
-            ok, out = result
-            # "enabled" / "disabled" / ... ; nothing or "not-found" without a unit.
-            word = out.splitlines()[0].strip() if out else ""
-            self.enabled = ok and word == "enabled"
-            self._installed = ok or word in ("disabled", "static", "masked", "linked", "indirect")
+            if isinstance(result[0], installer.Status):
+                self.setup, self.steam, self.motion_blocked = result
+                self.checked = True
             self.refresh()
 
-        self._start(self._poll_pool, lambda: _systemctl("is-enabled", SERVICE, timeout=10), done)
+        self._start(self._poll_pool, check, done)
 
     def _start(self, pool: QThreadPool, fn: Callable, done: Callable) -> None:
         pool.start(_Job(fn, lambda result: self._finished.emit(done, result)))
@@ -209,6 +209,32 @@ class Backend(QObject):
 
     def service(self, action: str) -> None:
         self.run(lambda: service_action(action), lambda ok: self._poll_service())
+
+    def _set_busy(self, text: str) -> None:
+        self.busy = text
+        self.updated.emit(self.now)
+
+    def _long(self, start_text: str, fn, done: Optional[Callable] = None) -> None:
+        def finish(ok: bool) -> None:
+            self._set_busy("")
+            self._poll_service()
+            if done is not None:
+                done(ok)
+
+        self._set_busy(start_text)
+        self.run(fn, finish)
+
+    def install(self) -> None:
+        self._long("Setting up…", lambda: installer.install(self._progress.emit))
+
+    def uninstall(self, delete_settings: bool, done: Callable) -> None:
+        self._long("Uninstalling…", lambda: installer.uninstall(delete_settings), done)
+
+    def grant_motion(self) -> None:
+        self._long("Waiting for your password…", installer.grant_access)
+
+    def set_steam(self, on: bool) -> None:
+        self.run(lambda: installer.set_steam_scanning(on), lambda ok: self._poll_service())
 
     def logs(self, done: Callable[[str], None]) -> None:
         self._start(self._poll_pool, service_logs, done)

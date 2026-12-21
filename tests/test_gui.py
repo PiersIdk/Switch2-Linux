@@ -14,7 +14,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from gui import backend as gui_backend
+from gui import backend as gui_backend, installer
 from gui.window import MainWindow, PairDialog
 from ngc import client, config
 from test_first_run import NEW, FakeCtrl, running  # noqa: F401 (fixture)
@@ -28,7 +28,9 @@ def app():
 @pytest.fixture
 def window(app, monkeypatch):
     # Never touch the real service from a test.
-    monkeypatch.setattr(gui_backend, "_systemctl", lambda *a, **k: (True, "enabled"))
+    monkeypatch.setattr(gui_backend, "systemctl", lambda *a, **k: (True, "enabled"))
+    monkeypatch.setattr(installer, "status", lambda: installer.Status("current", "/x", True))
+    monkeypatch.setattr(installer, "steam_scanning", lambda: None)
     monkeypatch.setattr(gui_backend, "service_logs", lambda *a: "")
     backend = gui_backend.Backend()
     w = MainWindow(backend)
@@ -118,3 +120,32 @@ def test_service_stopped_edits_config(app, monkeypatch, tmp_path, request):
     idle = _row(window.shared, "idle_sleep_s")
     idle.combo.setCurrentIndex(0)
     assert _until(app, lambda: json.loads(config.CONFIG_PATH.read_text())["idle_sleep_s"] == 0)
+
+
+def test_setup_button(app, monkeypatch, tmp_path, request):
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr(client.status, "STATE_PATH", tmp_path / "state.json")
+    window = request.getfixturevalue("window")
+    now = {"status": installer.Status("missing"), "result": (False, "Setup failed: no network")}
+
+    def install(progress):
+        progress("Copying files…")
+        if now["result"][0]:
+            now["status"] = installer.Status("current", "/x", True)
+        return now["result"]
+
+    monkeypatch.setattr(installer, "status", lambda: now["status"])
+    monkeypatch.setattr(installer, "install", install)
+    window.backend._poll_service()
+    assert _until(app, lambda: window.stack.currentWidget() is window.setup)
+    assert window.banner.isHidden() and not window.add.isEnabled()
+    window.setup.button.click()
+    assert not window.setup.button.isEnabled()
+    assert _until(app, lambda: window.setup.error.text() == "Setup failed: no network")
+    assert _until(app, lambda: window.setup.button.isEnabled())
+    now["result"] = (True, "Ready.")
+    window.setup.button.click()
+    assert _until(app, lambda: window.stack.currentWidget() is window.empty)
+    now["status"] = installer.Status("update", "/x", True)
+    window.backend._poll_service()
+    assert _until(app, lambda: window.banner_button.text() == "Update")

@@ -6,13 +6,14 @@ from typing import Optional
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow,
+    QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
 from ngc.back_buttons import ASSIGNABLE, BACK_BUTTONS
 
+from . import installer
 from .backend import JOYCON_L, JOYCON_R, PRO2, Backend, Controller, Snapshot
 from .widgets import Card, CheckBox, Row, label, setting_row
 
@@ -184,6 +185,53 @@ class ControllerPage(Page):
             self.backend.remove(self.mac)
 
 
+class SetupPage(Page):
+    """First run: nothing is installed yet."""
+
+    def __init__(self, backend: Backend) -> None:
+        super().__init__("Set up Switch 2 controllers",
+                         "Installs a small service that connects your controllers in the "
+                         "background, starting when you log in.")
+        self.backend = backend
+        card = self.card("What happens")
+        for text in (
+            f"The app is copied to {installer.install_dir()} and added to your app menu.",
+            "Your system already allows virtual controllers, so no password is needed."
+            if installer.uinput_ready() else
+            "You'll be asked for your password, to let apps create virtual controllers.",
+            "Pairings and settings from an earlier install are kept. You can uninstall from the "
+            "Service page.",
+        ):
+            card.add(label(text, wrap=True))
+        if not installer.has_runtime():
+            card.add(label("You're running from source, so this downloads Python and Qt first.",
+                           "help", wrap=True))
+        self.button = QPushButton("Set up")
+        self.button.clicked.connect(backend.install)
+        self.bar = QProgressBar(textVisible=False, minimum=0, maximum=0)
+        self.progress = label("", "help", wrap=True)
+        self.error = label("", wrap=True)
+        backend.message.connect(self._message)
+        line = QHBoxLayout()
+        line.addWidget(self.button)
+        line.addStretch()
+        self.box.addLayout(line)
+        for w in (self.bar, self.progress, self.error):
+            self.box.addWidget(w)
+        self.box.addStretch()
+
+    def _message(self, text: str, is_error: bool) -> None:
+        self.error.setText(text if is_error else "")
+
+    def refresh(self) -> None:
+        busy = self.backend.busy
+        self.button.setEnabled(not busy)
+        self.bar.setVisible(bool(busy))
+        self.progress.setVisible(bool(busy))
+        self.progress.setText(busy)
+        self.error.setVisible(bool(self.error.text()) and not busy)
+
+
 class SharedPage(Page):
     def __init__(self, backend: Backend) -> None:
         super().__init__("All controllers",
@@ -222,6 +270,27 @@ class ServicePage(Page):
         self.login.clicked.connect(lambda on: backend.service("enable" if on else "disable"))
         row.controls.addWidget(self.login)
 
+        self.steam_row = card.add(Row(
+            "Let Steam scan for Bluetooth controllers",
+            "Steam scans all the time, which can stop these controllers connecting. If they won't "
+            "connect, close Steam and untick this. If Steam then turns Bluetooth off in Game "
+            "Mode, tick it again."))
+        self.steam = CheckBox("Let Steam scan for Bluetooth controllers")
+        self.steam.clicked.connect(backend.set_steam)
+        self.steam_row.controls.addWidget(self.steam)
+        self.motion_row = card.add(Row(
+            "Motion controls in Steam games",
+            "Your system may stop games reading the motion sensors directly. Allowing it needs "
+            "your password. Emulators that use a motion server (DSU) don't need this."))
+        allow = QPushButton("Allow…")
+        allow.clicked.connect(backend.grant_motion)
+        self.motion_row.controls.addWidget(allow)
+        self.remove_row = card.add(Row("Uninstall", " "))
+        remove = QPushButton("Uninstall…")
+        remove.clicked.connect(self._uninstall)
+        self.remove_row.controls.addWidget(remove)
+        self.actions = [allow, remove, self.steam]
+
         card = self.card("Log")
         self.log = QPlainTextEdit(readOnly=True)
         self.log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -248,8 +317,33 @@ class ServicePage(Page):
                             "Stopped" if snap.installed else "Not installed")
         self.toggle.setText("Stop" if snap.running else "Start")
         for w in (self.toggle, self.restart, self.login):
-            w.setEnabled(snap.installed)
-        self.login.setChecked(self.backend.enabled)
+            w.setEnabled(self.backend.setup.installed and not self.backend.busy)
+        for w in self.actions:
+            w.setEnabled(not self.backend.busy)
+        self.login.setChecked(self.backend.setup.enabled)
+        self.steam_row.setVisible(self.backend.steam is not None)
+        self.steam.setChecked(bool(self.backend.steam))
+        self.motion_row.setVisible(self.backend.motion_blocked)
+        self.remove_row.setVisible(self.backend.setup.installed)
+        self.remove_row.help.setText(f"Installed in {self.backend.setup.folder}")
+
+    def _uninstall(self) -> None:
+        box = QMessageBox(QMessageBox.Icon.Question, "Uninstall",
+                          "Uninstall the controller service?\n\nYour controllers won't work with "
+                          "this computer until you set it up again.", parent=self)
+        settings = QCheckBox("Also delete pairings and settings")
+        box.setCheckBox(settings)
+        yes = box.addButton("Uninstall", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        if box.clickedButton() is yes:
+            self.backend.uninstall(settings.isChecked(), self._uninstalled)
+
+    def _uninstalled(self, ok: bool) -> None:
+        if ok and installer.SOURCE == installer.install_dir():
+            # This window was running from the files that are now gone.
+            QMessageBox.information(self, "Uninstalled", "Switch 2 Controllers was uninstalled.")
+            QApplication.quit()
 
 
 class PairDialog(QDialog):
@@ -365,7 +459,7 @@ class MainWindow(QMainWindow):
         line.setContentsMargins(14, 10, 14, 10)
         self.banner_text = label("", wrap=True)
         self.banner_button = QPushButton("Start")
-        self.banner_button.clicked.connect(lambda: backend.service("start"))
+        self.banner_button.clicked.connect(self._banner_action)
         line.addWidget(self.banner_text, 1)
         line.addWidget(self.banner_button)
         banner_box = QVBoxLayout()
@@ -376,9 +470,10 @@ class MainWindow(QMainWindow):
         self.empty = Page("Add your first controller",
                           "Click “Add controller…”, then hold Sync on the controller.")
         self.empty.box.addStretch()
+        self.setup = SetupPage(backend)
         self.shared = SharedPage(backend)
         self.service = ServicePage(backend)
-        for page in (self.empty, self.shared, self.service):
+        for page in (self.empty, self.setup, self.shared, self.service):
             self.stack.addWidget(page)
         main = QVBoxLayout()
         main.setSpacing(0)
@@ -398,6 +493,16 @@ class MainWindow(QMainWindow):
         backend.updated.connect(self.refresh)
         backend.message.connect(self._message)
         backend.refresh()
+
+    @property
+    def needs_setup(self) -> bool:
+        return not self.backend.setup.installed and not self.backend.now.running
+
+    def _banner_action(self) -> None:
+        if self.backend.setup.kind in ("update", "broken", "other"):
+            self.backend.install()
+        else:
+            self.backend.service("start")
 
     # Sidebar ------------------------------------------------------------
 
@@ -451,6 +556,9 @@ class MainWindow(QMainWindow):
             page.refresh(controller, snap)
         elif key in ("shared", "service"):
             page.refresh(snap)
+        if self.needs_setup and key != "service":
+            page = self.setup
+            page.refresh()
         if page is not None:
             self.stack.setCurrentWidget(page)
 
@@ -468,17 +576,31 @@ class MainWindow(QMainWindow):
         for mac in [m for m in self.pages if m not in saved]:
             self._drop(mac)
         self.add.setEnabled(snap.running)
-        error = snap.state.get("hub_error") if snap.running else ""
-        if snap.running:
-            text = f"Bluetooth problem: {error}" if error else ""
-        elif snap.installed:
-            text = "The controller service is stopped, so controllers can't connect."
-        else:
-            text = ("The controller service isn't installed yet. Run “bash scripts/install.sh” in "
-                    "the project folder, then come back here.")
+        text, button = self._banner(snap)
         self.banner_text.setText(text)
-        self.banner_button.setVisible(snap.installed and not snap.running)
+        self.banner_button.setText(button)
+        self.banner_button.setVisible(bool(button))
         self.banner.setVisible(bool(text))
+
+    def _banner(self, snap: Snapshot) -> tuple[str, str]:
+        """The notice above the page and its button's text."""
+        setup, error = self.backend.setup, snap.state.get("hub_error")
+        if self.needs_setup or not self.backend.checked:
+            return "", ""  # the setup page says it all
+        if self.backend.busy:
+            return self.backend.busy, ""
+        if setup.kind == "broken":
+            return "The controller service's files are missing.", "Repair"
+        if setup.kind == "update":
+            return "The installed controller service is a different version from this app.", "Update"
+        if setup.kind == "other":
+            return (f"The controller service runs from {setup.folder}. You can switch to this "
+                    "app's own copy; pairings and settings are kept."), "Switch"
+        if snap.running and error:
+            return f"Bluetooth problem: {error}", ""
+        if not snap.running:
+            return "The controller service is stopped, so controllers can't connect.", "Start"
+        return "", ""
 
     def _message(self, text: str, is_error: bool) -> None:
         self.statusBar().setStyleSheet("color: #d64545;" if is_error else "")
