@@ -185,6 +185,8 @@ class ControllerPage(Page):
             self.settings_card(backend, "Headphone jack", ["pro2_headphones", "pro2_mic"], c.mac)
             self.mic_row = self.rows[-1]
         elif c.kind in (JOYCON_L, JOYCON_R, JOYCON_PAIR):
+            if not c.parts:
+                self.settings_card(backend, "Orientation", ["joycon_single_sideways"], c.mac)
             self.settings_card(backend, "Mouse", MOUSE, c.mac)
             row = self.pair_row = Row("Use as two controllers" if c.parts else "Use as a pair", " ")
             self.card("Joy-Con pair").add(row)
@@ -239,12 +241,14 @@ class ControllerPage(Page):
         if self.pair_button is not None:
             both = (snap.state.get("joycons_connected") or 0) >= 2
             split = bool(snap.state.get("joycons_split"))
+            self.preview.sideways = (not c.parts and (split or not both)
+                                     and bool(c.settings.get("joycon_single_sideways")))
             # The service takes a moment, then this page is replaced.
             waiting = time.monotonic() - self._switched_at < 5.0
             self.pair_button.setEnabled(both and (split or bool(c.parts)) and not waiting)
             self.pair_row.help.setText(
                 ("Splitting…" if c.parts else "Joining…") if waiting else
-                "Splits them so two people can play, each holding one sideways. They pair up again "
+                "Splits them so two people can play, each with one Joy-Con. They pair up again "
                 "after both are turned off." if c.parts else
                 "Makes the left and right one controller again." if split else
                 "A left and a right Joy-Con pair up by themselves when both are on.")

@@ -85,6 +85,16 @@ def test_pair_page(service, app, window, monkeypatch):
     page = window.pages[R]
     assert [r.key for r in page.rows][0] == "stick_deadzone_right"
     assert _row(page, "stick_deadzone_right").value() == 7
+    # Held sideways unless it's in vertical mode, and the preview turns with it.
+    vertical = _row(page, "joycon_single_sideways")
+    assert not vertical.box.isChecked()
+    page.preview._moved(R, (0.0, 0.0), (0.0, 1.0))
+    assert page.preview.dials["right"].position == (1.0, 0.0)
+    vertical.box.click()
+    assert _until(app, lambda: asked[-1] == (R, {"joycon_single_sideways": False}))
+    assert _until(app, lambda: not page.preview.sideways)
+    page.preview._moved(R, (0.0, 0.0), (0.0, 1.0))
+    assert page.preview.dials["right"].position == (0.0, 1.0) and vertical.box.isChecked()
     assert page.pair_button.text() == "Join" and page.pair_button.isEnabled()
     page.pair_button.click()
     assert _until(app, lambda: ("joycon-request", "join") in asked)

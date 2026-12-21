@@ -32,7 +32,6 @@ class Setting:
     help: str
     minimum: Optional[float] = None
     maximum: Optional[float] = None
-    per_controller: bool = True   # can be saved for one controller (by MAC)
     needs_pro2: bool = False      # only changes while a Pro Controller 2 is on
 
 
@@ -57,8 +56,8 @@ SETTINGS: dict[str, Setting] = {s.key: s for s in (
     Setting("joycon_scroll_speed", int, "Joy-Con mouse scroll speed (%)",
             "How fast the stick scrolls while a Joy-Con is a mouse. 100 = normal.", 10, 500),
     Setting("joycon_single_sideways", bool, "Lone Joy-Con held sideways",
-            "A single Joy-Con with no partner connected becomes a sideways controller.",
-            per_controller=False),
+            "On: a Joy-Con used by itself is held sideways, with SL / SR as L / R. "
+            "Off: it's held upright and works as labelled."),
     Setting("enable_rumble", bool, "Rumble",
             "Let games rumble the controllers."),
     Setting("idle_sleep_s", int, "Sleep after idle (seconds)",
@@ -104,8 +103,6 @@ def validate(changes: dict, mac: Optional[str] = None) -> dict:
     for key, value in changes.items():
         if key not in SETTINGS:
             raise ValueError(f"unknown setting {key!r}")
-        if mac is not None and not SETTINGS[key].per_controller:
-            raise ValueError(f"{key} can't be set for a single controller")
         out[key] = None if value is None else coerce(key, value)
     return out
 
@@ -125,6 +122,15 @@ def parse_request(raw) -> tuple[Optional[str], dict]:
 def current(config, mac: Optional[str] = None) -> dict:
     """Every setting's value, for one controller if ``mac`` is given."""
     return {key: config.setting(key, mac) for key in SETTINGS}
+
+
+def rotate_sideways(side: str, stick: tuple[float, float]) -> tuple[float, float]:
+    """A "left" / "right" Joy-Con's stick (x right, y up when upright) -> what
+    it means with the Joy-Con held sideways."""
+    x, y = stick
+    if side == "right":  # turned clockwise: its up points right
+        return y, -x
+    return -y, x         # turned anticlockwise: its up points left
 
 
 def radial_deadzone(x: float, y: float, deadzone: float) -> tuple[float, float]:

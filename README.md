@@ -37,7 +37,7 @@ fully in user space — no kernel modules, no root.
   `127.0.0.1:26760` feeds accel/gyro to Dolphin, Cemu, Ryujinx, etc.
 - **Analog triggers + C-stick** on the NSO GameCube pad; calibrated sticks.
 - **Joy-Con 2, paired or single**: a Left + Right pair merges into one
-  "Joy-Con 2 Pair" controller; a lone Joy-Con is its own sideways controller.
+  "Joy-Con 2 Pair" controller; a lone Joy-Con is its own controller, held sideways or upright.
   A connected pair can be split into two players and rejoined at runtime.
   See [Joy-Con 2](#joy-con-2).
 - **Joy-Con 2 mouse mode, switched automatically**: rest a Joy-Con on a desk
@@ -60,7 +60,7 @@ fully in user space — no kernel modules, no root.
 | NSO GameCube            | ✅ tested | ✅      | ✅     | ✅ analog L/R | ✅ presets   | ✅   | |
 | Pro Controller 2        | ✅ tested | ✅      | ✅     | digital ZL/ZR | ✅ HD rumble | ✅   | headphones + mic, GL/GR back buttons |
 | Joy-Con 2 pair (L + R)  | ✅ tested | ✅      | ✅     | digital ZL/ZR | ✅ HD rumble | ✅   | mouse mode on either half |
-| Joy-Con 2 single (L / R)| ✅ tested | ✅      | ✅ (sideways) | — | ✅ HD rumble | ✅   | mouse mode |
+| Joy-Con 2 single (L / R)| ✅ tested | ✅      | ✅ (sideways or upright) | — | ✅ HD rumble | ✅   | mouse mode |
 
 ## How it works
 
@@ -76,7 +76,7 @@ ngc.device     — SwitchController: handshake, GATT discovery, LEDs, rumble
    └─► ngc.dsu     — DSU/cemuhook UDP server (motion) on 127.0.0.1:26760
    │
 ngc.bridge     — multi-controller manager: connect, reconnect, own gamepad+rumble
-   ├─► ngc.joycon      — merges Joy-Con halves into a pair, or one sideways pad
+   ├─► ngc.joycon      — merges Joy-Con halves into a pair, or one lone pad
    ├─► ngc.mouse       — Joy-Con optical mouse + surface (lift-off) detection
    ├─► ngc.headphones  — PipeWire sink → Opus → Pro Controller 2 headphone jack
    └─► ngc.headset_mic — Pro Controller 2 headset mic → Opus decode → PipeWire source
@@ -250,7 +250,7 @@ up to games, like a Switch does:
   button in the same position. On a lone Left Joy-Con, Capture acts as Home.
   When the other half connects it is replaced by the pair.
 - **Split / join:** to play two players on one set of Joy-Cons, split a
-  connected pair into two sideways controllers and join them back later:
+  connected pair into two controllers and join them back later:
 
   ```bash
   python -m ngc joycons split   # two separate players
@@ -260,8 +260,10 @@ up to games, like a Switch does:
   A split lasts until both Joy-Cons are off; the next time they connect they
   pair up again.
 
-Turn off the sideways layout for a lone Joy-Con with `joycon_single_sideways`
-(see [Configuration](#configuration)).
+A single Joy-Con can also be held upright: tick **Vertical mode** on its page in
+the app, or turn `joycon_single_sideways` off for it (see
+[Configuration](#configuration)). Its buttons, stick and L/ZL or R/ZR then work
+as labelled, so a Right Joy-Con's stick is the right stick.
 
 ### Joy-Con 2 mouse (automatic)
 
@@ -348,7 +350,7 @@ python -m ngc pairing start                             # 60 s pairing window
 | `stick_deadzone_right`   | `0`     | right stick radial deadzone, % of full tilt (0-50) |
 | `pro2_headphones`        | `true`  | show the Pro Controller 2 headphone output |
 | `pro2_mic`               | `true`  | show the Pro Controller 2 headset mic input |
-| `joycon_single_sideways` | `true`  | a lone Joy-Con becomes a sideways pad |
+| `joycon_single_sideways` | `true`  | a lone Joy-Con is held sideways (`false`: upright) |
 | `joycon_mouse`           | `true`  | automatic Joy-Con mouse mode |
 | `joycon_mouse_lift_off`  | `1000`  | LOD below which a Joy-Con counts as on a surface |
 | `joycon_mouse_speed`     | `100`   | Joy-Con mouse pointer speed, % (10-500) |
@@ -362,9 +364,8 @@ another headset. `pro2_mic` can only be changed while a Pro Controller 2 is
 connected.
 
 Values apply to every controller unless one has its own, set with `--mac` (see
-`python -m ngc list` for the addresses). Everything except
-`joycon_single_sideways` can be set per controller; the Left and Right Joy-Con
-each have their own address. `default` goes back to the shared value.
+`python -m ngc list` for the addresses). The Left and Right Joy-Con each have
+their own address. `default` goes back to the shared value.
 
 GUIs talk to the running service the same way: write a JSON object of
 changes to `~/.config/nso-gc/settings-request` (or, for one controller,

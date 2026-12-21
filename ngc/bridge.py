@@ -1040,7 +1040,7 @@ class Bridge:
 
     def joycon_pair_for(self, side: Optional[str]) -> JoyConPair:
         """The pad a Joy-Con feeds: the shared pair while combined, its own
-        sideways pad while split (see set_joycon_split). Created on first use."""
+        pad while split (see set_joycon_split). Created on first use."""
         key = side if self._joycons_split and side is not None else "pair"
         with self._joycon_pair_lock:
             pair = self._joycon_pairs.get(key)
@@ -1054,14 +1054,13 @@ class Bridge:
                     button_map,
                     dsu=self.dsu,
                     setting=self.config.setting,
-                    sideways=self.config.joycon_single_sideways,
                     extra_dsu_slots=(self.claim_extra_dsu_slot, self.release_extra_dsu_slot),
                 )
                 self._joycon_pairs[key] = pair
             return pair
 
     def set_joycon_split(self, split: bool) -> None:
-        """Split a Joy-Con pair into two independent sideways controllers, or
+        """Split a Joy-Con pair into two independent controllers, or
         join them back, while connected. Each split Joy-Con gets its own
         player number (lights) in the order the two connected; joined, the
         pair takes the lowest free number. Not saved: once no Joy-Con is
@@ -1277,7 +1276,7 @@ class Bridge:
             with self._joycon_pair_lock:
                 pairs = list(self._joycon_pairs.values())
             for pair in pairs:
-                pair.set_sideways(self.config.joycon_single_sideways)
+                pair.sync_device()
 
     def _check_joycon_request(self) -> None:
         """Pick up a split/join written by `python -m ngc joycons ...`."""

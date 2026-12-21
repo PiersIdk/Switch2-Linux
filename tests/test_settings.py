@@ -114,8 +114,7 @@ def test_validate_and_parse_request():
     assert S.parse_request('{"joycon_mouse_speed": 150}') == (None, {"joycon_mouse_speed": 150})
     assert S.parse_request(json.dumps({"controller": PRO.lower(), "changes": {"pro2_mic": None}})) \
         == (PRO, {"pro2_mic": None})
-    for bad in ('{"idle_sleep_s": 1e999}', "[]", "nonsense", b"\xff\xfe\xfa",
-                '{"controller": "AA", "changes": {"joycon_single_sideways": true}}'):
+    for bad in ('{"idle_sleep_s": 1e999}', "[]", "nonsense", b"\xff\xfe\xfa"):
         with pytest.raises(ValueError):
             S.parse_request(bad)
 
@@ -329,6 +328,55 @@ def test_joycon_mouse_settings_live_per_joycon(bridge, monkeypatch):
     bridge.apply_settings({"enable_rumble": False}, LEFT_JC)
     pair._on_rumble(1, 1)
     assert (1, 1) not in halves["left"].rumble and (1, 1) in halves["right"].rumble
+
+
+def test_vertical_mode_for_one_split_joycon(bridge, monkeypatch):
+    class Pad:
+        def __init__(self, **kwargs):
+            self.version, self.rumble_cb, self.last = kwargs["version"], None, None
+
+        def update(self, buttons, left, right, lt, rt):
+            self.last = buttons, left, right, lt, rt
+
+        def release_all(self):
+            pass
+
+        close = release_all
+
+    monkeypatch.setattr(joycon, "SwitchGamepad", Pad)
+    monkeypatch.setattr(joycon, "MotionEvdev",
+                        lambda *a, **k: SimpleNamespace(update=lambda imu: None, close=lambda: None))
+    bridge._joycons_split = True
+    b = P.SWITCH_BUTTONS
+    pads = {}
+    for side, mac, pid, keys in (("left", LEFT_JC, P.JOYCON2_LEFT_PID, ("UP", "SL_L", "ZL")),
+                                 ("right", RIGHT_JC, P.JOYCON2_RIGHT_PID, ("X", "SR_R", "ZR"))):
+        ctrl = FakeCtrl(mac, pid)
+        ctrl.calibrated_input = lambda report: ((0.0, 1.0), (0.0, 1.0), 0, 0)
+        pads[side] = pair = bridge.joycon_pair_for(side)
+        pair.attach(ctrl)
+        report = P.InputReport.parse(bytes(63))
+        report.buttons = sum(b[k] for k in keys)
+        pair.on_input(ctrl, report)
+        pair.replay = lambda pair=pair, ctrl=ctrl, report=report: pair.on_input(ctrl, report)
+    left, right = pads["left"], pads["right"]
+
+    # Sideways by default: SL / SR are L / R, up on the stick is left (or right).
+    assert left.gamepad.last == (b["Y"] | b["L"], (-1.0, 0.0), (0.0, 0.0), 0, 0)
+    assert right.gamepad.last == (b["A"] | b["R"], (1.0, 0.0), (0.0, 0.0), 0, 0)
+
+    # Vertical for the right one only: everything as labelled, on a new pad.
+    old = left.gamepad, right.gamepad
+    bridge.apply_settings({"joycon_single_sideways": False}, RIGHT_JC)
+    assert left.gamepad is old[0] and right.gamepad is not old[1]
+    assert right.gamepad.version not in (old[0].version, old[1].version)
+    left.replay()
+    right.replay()
+    assert left.gamepad.last[1] == (-1.0, 0.0)
+    assert right.gamepad.last == (b["X"] | b["SR_R"] | b["ZR"], (0.0, 0.0), (0.0, 1.0), 0, 255)
+    bridge.apply_settings({"joycon_single_sideways": None}, RIGHT_JC)
+    right.replay()
+    assert right.gamepad.last[1] == (1.0, 0.0)
 
 
 def test_bad_request_doesnt_stop_the_loop(bridge, monkeypatch, tmp_path):

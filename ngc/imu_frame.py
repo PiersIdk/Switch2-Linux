@@ -33,7 +33,7 @@ def upright(report: P.InputReport) -> P.InputReport:
 def sideways(side: str, report: P.InputReport) -> P.InputReport:
     """A lone Joy-Con held sideways (rail away from you, face up) in the same
     emulator frame as upright. The same quarter turn as
-    joycon._rotate_sideways: the Right is turned clockwise (its button end points
+    settings.rotate_sideways: the Right is turned clockwise (its button end points
     right, its right edge toward you), the Left anticlockwise (stick end
     left, rail edge away)."""
     ax, ay, az = report.accel

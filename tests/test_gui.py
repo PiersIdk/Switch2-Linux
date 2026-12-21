@@ -148,7 +148,8 @@ def test_service_stopped_edits_config(app, monkeypatch, tmp_path, request):
     assert window.key() == NEW and not window.add.isEnabled()
     assert _until(app, lambda: window.banner_button.isVisible())
     page = window.pages[NEW]
-    assert [r.key for r in page.rows][:2] == ["stick_deadzone_right", "joycon_mouse"]
+    assert [r.key for r in page.rows][:3] == [
+        "stick_deadzone_right", "joycon_single_sideways", "joycon_mouse"]
     _row(page, "joycon_mouse_speed").spin.setValue(150)
     assert _until(app, lambda: json.loads(config.CONFIG_PATH.read_text())["controllers"][0]
                   .get("settings") == {"joycon_mouse_speed": 150})

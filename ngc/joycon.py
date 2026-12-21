@@ -14,7 +14,9 @@ from the latest state of both halves:
                    emulator's dual-Joy-Con mode can use both (see _sync_left_dsu)
   * rumble       - fanned out to both halves
 
-With only one half connected it is its own sideways controller, like a lone
+With only one half connected it is its own controller, held upright if its
+joycon_single_sideways setting is off (its buttons, stick and motion then stay
+as they are in a pair), else sideways like a lone
 Joy-Con on a Switch: the stick is rotated, SL/SR become the shoulders, and
 each button acts as the full-pad button in the same position. It gets its
 own device ("Joy-Con 2 (L)" / "(R)"), swapped for "Joy-Con 2 Pair" when the
@@ -42,6 +44,7 @@ from .gamepad import SwitchGamepad
 from .motion_evdev import MotionEvdev
 from .imu_frame import sideways as _sideways_imu, to_dsu as _dsu_imu, upright as _upright_imu
 from .mouse import OpticalMouse, SurfaceSwitch, on_surface
+from .settings import rotate_sideways
 
 if TYPE_CHECKING:
     from .device import SwitchController
@@ -58,7 +61,8 @@ _B = P.SWITCH_BUTTONS
 # pad here reports the Pro Controller 2 product ID, so each layout needs its
 # own version or Steam treats the pair, each lone Joy-Con and a real Pro 2
 # (0x0100) as one controller.
-_LAYOUT_VERSIONS = {"pair": 0x0101, "left": 0x0102, "right": 0x0103}
+_LAYOUT_VERSIONS = {"pair": 0x0101, "left": 0x0102, "right": 0x0103,
+                    "left-upright": 0x0104, "right-upright": 0x0105}
 # Steam's own controller identity (the handle it files a controller's name
 # under) ignores the version and the device name and, with uinput giving no
 # way to set a serial, is the same for every 057e:2069 pad. So a lone Joy-Con
@@ -72,6 +76,8 @@ _LAYOUT_PRODUCTS = {
     "pair": JOYCON_PAIR_PID,
     "left": P.JOYCON2_LEFT_PID,
     "right": P.JOYCON2_RIGHT_PID,
+    "left-upright": P.JOYCON2_LEFT_PID,
+    "right-upright": P.JOYCON2_RIGHT_PID,
 }
 
 # Per side: the bits this half drives, and (left click, right click, middle
@@ -120,14 +126,6 @@ def _sideways(side: str, buttons: int) -> int:
     return out
 
 
-def _rotate_sideways(side: str, stick: tuple[float, float]) -> tuple[float, float]:
-    """Upright stick (x right, y up) -> what it means held sideways."""
-    x, y = stick
-    if side == RIGHT:  # rotated clockwise: device-up points right
-        return y, -x
-    return -y, x       # Left, anticlockwise: device-up points left
-
-
 @dataclass
 class _Half:
     ctrl: "SwitchController"
@@ -139,7 +137,7 @@ class _Half:
 
 class JoyConPair:
     def __init__(self, button_map: dict, dsu: Optional["DSUServer"] = None,
-                 *, setting: Callable[[str, Optional[str]], Any], sideways: bool = True,
+                 *, setting: Callable[[str, Optional[str]], Any],
                  extra_dsu_slots=None):
         # Assigned by the bridge when the first half connects (see
         # Bridge.claim_player) and released once both halves are gone.
@@ -147,14 +145,12 @@ class JoyConPair:
         self.slot = 0
         self.button_map = button_map
         self.dsu = dsu
-        self.sideways = sideways
         # Config.setting: (key, MAC) -> value. Mouse and rumble settings are
         # looked up as they're used, so changes apply straight away.
         self._setting = setting
         self.gamepad: Optional[SwitchGamepad] = None
         self.motion: Optional[MotionEvdev] = None
-        # Which layout the current pad was created for: "pair", or LEFT /
-        # RIGHT for a lone sideways Joy-Con (see _ensure_device).
+        # Which layout the current pad was created for (see _layout).
         self._device_layout: Optional[str] = None
         # One virtual mouse per side, created the first time it's needed and
         # kept (like the pad) so reconnects don't churn input devices.
@@ -202,21 +198,14 @@ class JoyConPair:
         logger.info("Joy-Con %s attached to P%s pair (now %s)", side, self.player, sides)
 
     def sync_device(self) -> None:
-        """Bring the pad in line with the halves now attached (see attach)."""
+        """Bring the pad in line with the halves now attached (see attach) and
+        how a lone one is held."""
         with self._lock:
             if not self._halves:
                 return
             self._ensure_device()
             self.gamepad.rumble_cb = self._on_rumble
             self._emit()
-
-    def set_sideways(self, sideways: bool) -> None:
-        """Apply a changed sideways setting; re-registers a lone Joy-Con's pad."""
-        with self._lock:
-            changed = sideways != self.sideways
-            self.sideways = sideways
-        if changed:
-            self.sync_device()
 
     def detach(self, ctrl: "SwitchController", relayout: bool = True) -> None:
         side = side_of(ctrl.product_id)
@@ -260,9 +249,9 @@ class JoyConPair:
                 self._mouse_for(side).release()
             self._emit()
             # Into the emulator frame for how the half is held: upright as one
-            # side of a pair (or alone with sideways mode off), else sideways.
-            layout = self._layout()
-            imu = _upright_imu(report) if layout == "pair" else _sideways_imu(side, report)
+            # side of a pair (or alone in vertical mode), else sideways.
+            imu = (_sideways_imu(side, report) if self._layout() in (LEFT, RIGHT)
+                   else _upright_imu(report))
             dsu_imu = _dsu_imu(imu)
             if side == self._motion_side():
                 if self.motion is not None:
@@ -313,14 +302,18 @@ class JoyConPair:
     # ------------------------------------------------------------------ #
 
     def _layout(self) -> str:
-        if len(self._halves) == 1 and self.sideways:
-            (side,) = self._halves
-            return side
-        return "pair"
+        """"pair", or for a lone Joy-Con LEFT / RIGHT if it's held sideways,
+        "left-upright" / "right-upright" if not."""
+        if len(self._halves) != 1:
+            return "pair"
+        (half,) = self._halves.values()
+        if self._setting("joycon_single_sideways", half.ctrl.mac):
+            return half.side
+        return f"{half.side}-upright"
 
     def _ensure_device(self) -> None:
         """Give the connected halves a pad named for what they are: one
-        sideways Joy-Con is its own controller, two are a pair. Swapping
+        Joy-Con is its own controller, two are a pair. Swapping
         layouts replaces the device, like a Switch re-registering it; with
         no halves left the last device is kept for when they come back."""
         layout = self._layout()
@@ -339,8 +332,9 @@ class JoyConPair:
             name = "Joy-Con 2 Pair"
             mac = (self._halves.get(RIGHT) or next(iter(self._halves.values()))).ctrl.mac
         else:
-            name = f"Joy-Con 2 ({'L' if layout == LEFT else 'R'})"
-            mac = self._halves[layout].ctrl.mac
+            (half,) = self._halves.values()
+            name = f"Joy-Con 2 ({'L' if half.side == LEFT else 'R'})"
+            mac = half.ctrl.mac
         # phys (which SDL uses to tie the pad to its motion device) comes
         # from the half supplying motion.
         self.gamepad = SwitchGamepad(
@@ -429,10 +423,10 @@ class JoyConPair:
         return RIGHT if RIGHT in self._halves else LEFT
 
     def _merged(self) -> tuple[int, tuple[float, float], tuple[float, float]]:
-        if len(self._halves) == 1 and self.sideways:
+        if self._layout() in (LEFT, RIGHT):
             (half,) = self._halves.values()
             buttons, stick = self._pad_contribution(half)
-            return _sideways(half.side, buttons), _rotate_sideways(half.side, stick), (0.0, 0.0)
+            return _sideways(half.side, buttons), rotate_sideways(half.side, stick), (0.0, 0.0)
         buttons = 0
         lstick = rstick = (0.0, 0.0)
         for half in self._halves.values():

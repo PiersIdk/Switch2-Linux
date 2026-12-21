@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout
 
 from ngc import client
 from ngc.monitor import RENEW_S, SAMPLE
-from ngc.settings import radial_deadzone
+from ngc.settings import radial_deadzone, rotate_sideways
 
 from .widgets import label
 
@@ -191,6 +191,7 @@ class StickPreview(QWidget):
         # A pair ("LEFT+RIGHT") has a stick on each half.
         macs = mac.split("+")
         self._macs = {"left": macs[0], "right": macs[-1]}
+        self.sideways = False   # a single Joy-Con held sideways: show it that way up
         self.dials: dict[str, StickDial] = {}
         self.texts = {}
         box = QVBoxLayout(self)
@@ -279,6 +280,8 @@ class StickPreview(QWidget):
             return
         for side, position in (("left", left), ("right", right)):
             if side in self.dials and self._macs[side] == mac:
+                if self.sideways:
+                    position = rotate_sideways(side, position)
                 self.dials[side].position = position
                 if self._measuring:
                     self._samples[side].append(position)

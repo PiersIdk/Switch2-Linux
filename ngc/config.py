@@ -91,7 +91,7 @@ class Config:
     # Scaled radial stick deadzones, in percent of full tilt (0 = off).
     stick_deadzone_left: int = 0
     stick_deadzone_right: int = 0
-    # A lone Joy-Con (partner not connected) becomes a sideways pad.
+    # A lone Joy-Con (split, or partner not connected) is held sideways, else upright.
     joycon_single_sideways: bool = True
     # A Joy-Con resting on a surface becomes a mouse (optical sensor).
     joycon_mouse: bool = True

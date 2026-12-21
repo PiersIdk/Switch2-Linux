@@ -26,7 +26,7 @@ TITLES = {
     "joycon_mouse_lift_off": "Lift-off distance",
     "joycon_mouse_speed": "Pointer speed",
     "joycon_scroll_speed": "Scroll speed",
-    "joycon_single_sideways": "Hold a single Joy-Con sideways",
+    "joycon_single_sideways": "Vertical mode",
     "idle_sleep_s": "Turn off when idle",
 }
 HELP = {
@@ -41,6 +41,9 @@ HELP = {
                              "Raise it if mouse mode doesn't start on your desk.",
     "joycon_mouse_speed": "How far the pointer moves as you slide the Joy-Con.",
     "joycon_scroll_speed": "How fast the stick scrolls in mouse mode.",
+    "joycon_single_sideways": "Hold a Joy-Con upright when it's used by itself, with everything "
+                              "working as labelled. Otherwise it's held sideways, with SL and SR "
+                              "as L and R.",
     "idle_sleep_s": "Disconnects the controller after this long without a button press.",
 }
 _IDLE_CHOICES = [(0, "Never"), (60, "1 minute"), (300, "5 minutes"), (600, "10 minutes"),
@@ -209,6 +212,16 @@ class CheckRow(SettingRow):
         self.box.setChecked(bool(value))
 
 
+class VerticalRow(CheckRow):
+    """Ticked is the setting's "off": it's stored as held sideways or not."""
+
+    def value(self) -> bool:
+        return not super().value()
+
+    def show_value(self, value) -> None:
+        super().show_value(not value)
+
+
 class SliderRow(SettingRow):
     def build(self) -> None:
         setting = S.SETTINGS[self.key]
@@ -260,4 +273,6 @@ class IdleRow(SettingRow):
 def setting_row(backend: Backend, key: str, mac: Optional[str]) -> SettingRow:
     if key == "idle_sleep_s":
         return IdleRow(backend, key, mac)
+    if key == "joycon_single_sideways":
+        return VerticalRow(backend, key, mac)
     return (CheckRow if S.SETTINGS[key].kind is bool else SliderRow)(backend, key, mac)
