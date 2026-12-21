@@ -42,8 +42,8 @@ TRIGGER_MIN, TRIGGER_MAX = 0, 255
 # (confirmed in Steam on both the Joy-Con pair and the Pro Controller 2).
 # X=WEST / Y=NORTH were already right there.
 # BTN_C (306) sits between B and the face cluster, so SDL's auto gamecontrollerdb
-# assigns x:b3/y:b4 to the wrong indices — install-emulator-integration.sh writes
-# a corrected mapping for Steam. Dolphin uses WEST/NORTH tokens directly.
+# can assign x:b3/y:b4 to the wrong indices. Dolphin uses WEST/NORTH tokens
+# directly.
 #
 # NSO GameCube has Start (PLUS bit) and Home (HOME bit), no Select/MINUS.
 # Capture/C need misc slots in gamecontrollerdb.

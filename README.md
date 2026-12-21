@@ -316,10 +316,8 @@ virtual gamepad through `uinput`.
 | `docs/` | [Notes on the headset audio and motion formats](docs/headset-audio.md) |
 | `packaging/`, `scripts/build-*.sh` | The AppImage |
 | `tests/` | Run with `python -m pytest tests` |
+| `system/`, `systemd/` | The service file, and a check that restarts the service if it gets stuck |
 | `tools/` | Scripts for exploring the protocol |
-
-`decky/`, `system/` and `scripts/install.sh` are mostly left over from the original
-project's Bazzite setup and aren't needed.
 
 To run the app from a checkout, install `requirements-gui.txt` as well and use
 `python -m gui`. To build the AppImage, you need podman or docker:

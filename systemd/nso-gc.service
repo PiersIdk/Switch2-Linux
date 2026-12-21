@@ -1,8 +1,9 @@
 [Unit]
 Description=Switch 2 controller wireless bridge (GameCube / Pro / Joy-Con BLE -> uinput)
-Documentation=https://github.com/local/nso-gc-bazzite
+Documentation=https://github.com/PiersIdk/Switch2-Linux
 After=bluetooth.target
 Wants=bluetooth.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -10,7 +11,6 @@ WorkingDirectory=@PROJECT_DIR@
 ExecStart=@PROJECT_DIR@/.venv312/bin/python -m ngc run
 Restart=always
 RestartSec=3
-StartLimitIntervalSec=0
 # uinput is accessible to the user via udev ACL; no root required.
 
 [Install]

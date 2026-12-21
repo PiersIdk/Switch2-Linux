@@ -45,7 +45,7 @@ from .motion_evdev import MotionEvdev
 from .status import BridgeState, ControllerState, clear_state, write_state
 from .steam_game import hiding_game_running
 
-# Written by system/bazzite-set-player-leds.py when emulator player order changes.
+# Optional, written by a script of the user's own: {MAC: player light number}.
 _LED_PLAYERS_PATH = CONFIG_DIR / "led-players.json"
 # Written by older launchers' "Headset mode" toggle; now only cleared.
 HEADSET_REQUEST_PATH = CONFIG_DIR / "headset-request"

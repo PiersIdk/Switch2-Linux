@@ -1,4 +1,4 @@
-"""nso-gc-bazzite: wireless Nintendo Switch 2 NSO GameCube controller bridge for Linux.
+"""Wireless Nintendo Switch 2 controllers on Linux.
 
 A pure-userspace BLE -> uinput bridge. No kernel modules, no patched BlueZ.
 """

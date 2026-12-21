@@ -5,8 +5,7 @@ Our main uinput gamepad only exposes buttons and sticks, so SDL never sees a
 gyroscope. Real Switch / DualSense pads expose a second evdev node marked
 ``INPUT_PROP_ACCELEROMETER``; SDL links it to the gamepad when both share the
 same ``uniq``. uinput cannot set uniq (``EVIOCGUNIQ`` returns ENOENT), but both
-nodes share ``phys`` (``ngc/MAC``). Install ``libngc_evdev_uniq.so`` and launch
-Dusklight with ``LD_PRELOAD`` (see ``scripts/install-dusklight-gc.sh``).
+nodes share ``phys`` (``ngc/MAC``).
 
 Values follow SDL's linux joystick sensor scaling (``resolution`` field):
   accel output = value * g / resolution   (resolution = 4096, 1 LSB = 1/4096 g)
