@@ -56,7 +56,7 @@ def _keys(window):
 
 def test_pair_page(service, app, window, monkeypatch):
     state, asked = service
-    assert _until(app, lambda: _keys(window) == [PRO, PAIR, "shared", "service"])
+    assert _until(app, lambda: _keys(window) == [PRO, PAIR, "shared", "service", "app"])
     assert "Joy-Con 2 (Pair)\nConnected · L 42% · R 60%" in dict(window._items)[PAIR]
     window.list.setCurrentRow(1)
     page = window.pages[PAIR]
@@ -79,7 +79,7 @@ def test_pair_page(service, app, window, monkeypatch):
     assert _until(app, lambda: ("joycon-request", "split") in asked)
     assert not page.pair_button.isEnabled()
     state["joycons_split"] = True
-    assert _until(app, lambda: _keys(window) == [PRO, L, R, "shared", "service"])
+    assert _until(app, lambda: _keys(window) == [PRO, L, R, "shared", "service", "app"])
     assert window.key() == L
     window.list.setCurrentRow(2)
     page = window.pages[R]
@@ -104,10 +104,10 @@ def test_pair_page(service, app, window, monkeypatch):
     # Splitting from elsewhere doesn't change the page being looked at.
     window.list.setCurrentRow(3)
     state["joycons_split"] = True
-    assert _until(app, lambda: len(_keys(window)) == 5)
+    assert _until(app, lambda: len(_keys(window)) == 6)
     assert window.key() == "service"
     state["joycons_split"] = False
-    assert _until(app, lambda: len(_keys(window)) == 4)
+    assert _until(app, lambda: len(_keys(window)) == 5)
 
     # One half off: still one page, but it can't be split or calibrated.
     window.list.setCurrentRow(1)
@@ -126,14 +126,14 @@ def test_connected_controllers_come_first_by_player(service, app, window):
     state, _ = service
     pro, left, right = state["controllers"]
     pro["connected"], left["player"], right["player"] = False, 1, 1
-    assert _until(app, lambda: _keys(window) == [PAIR, PRO, "shared", "service"])
+    assert _until(app, lambda: _keys(window) == [PAIR, PRO, "shared", "service", "app"])
     pro["connected"], pro["player"] = True, 2
     window.list.setCurrentRow(1)
     assert _until(app, lambda: "Player 2" in window.pages[PRO].subtitle.text())
     assert _keys(window)[0] == PAIR
     # The order changes under the page being looked at, which stays open.
     pro["player"], left["player"], right["player"] = 1, 2, 2
-    assert _until(app, lambda: _keys(window) == [PRO, PAIR, "shared", "service"])
+    assert _until(app, lambda: _keys(window) == [PRO, PAIR, "shared", "service", "app"])
     assert window.key() == PRO
     # Off ones keep the order they were added in, whatever player they were.
     for c in (pro, left, right):

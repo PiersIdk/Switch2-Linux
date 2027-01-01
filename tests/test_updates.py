@@ -69,7 +69,7 @@ def test_banner(monkeypatch, app, window):  # noqa: F811
     window.banner_later.click()
     assert not window.banner.isVisible()
 
-    box = window.service.updates
+    box = window.app_page.updates
     assert box.isChecked()
     box.click()
     assert not U.enabled() and window.backend.new_version == ""

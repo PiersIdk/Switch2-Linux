@@ -396,20 +396,6 @@ class ServicePage(Page):
         self.copy = QPushButton("Copy launch option")
         self.copy.clicked.connect(self._copy_option)
         self.game_row.controls.addWidget(self.copy)
-        row = card.add(Row("Appearance", "Match system follows your desktop's light or dark setting."))
-        self.appearance = QComboBox()
-        self.appearance.setAccessibleName("Appearance")
-        for key, name in appearance.MODES.items():
-            self.appearance.addItem(name, key)
-        self.appearance.setCurrentIndex(self.appearance.findData(appearance.mode()))
-        row.controls.addWidget(self.appearance)
-        row = card.add(Row(
-            "Check for new versions",
-            f"Asks GitHub once a day while the app is open. This is version {__version__}."))
-        self.updates = CheckBox("Check for new versions")
-        self.updates.setChecked(updates.enabled())
-        self.updates.clicked.connect(backend.set_update_check)
-        row.controls.addWidget(self.updates)
         self.remove_row = card.add(Row("Uninstall", " "))
         remove = QPushButton("Uninstall…")
         remove.clicked.connect(self._uninstall)
@@ -475,6 +461,34 @@ class ServicePage(Page):
             # This window was running from the files that are now gone.
             QMessageBox.information(self, "Uninstalled", "Switch 2 Controllers was uninstalled.")
             QApplication.quit()
+
+
+class AppPage(Page):
+    """Settings for this app's window, not the service."""
+
+    def __init__(self, backend: Backend) -> None:
+        super().__init__("App", f"Settings for this window. This is version {__version__}.")
+        card = self.card("Appearance")
+        row = card.add(Row("Theme", "Match system follows your desktop's light or dark setting."))
+        self.appearance = QComboBox()
+        self.appearance.setAccessibleName("Theme")
+        for key, name in appearance.MODES.items():
+            self.appearance.addItem(name, key)
+        self.appearance.setCurrentIndex(self.appearance.findData(appearance.mode()))
+        row.controls.addWidget(self.appearance)
+        card = self.card("Updates")
+        row = card.add(Row(
+            "Check for new versions",
+            "Asks GitHub once a day while the app is open, and shows a banner when there's "
+            "a new version."))
+        self.updates = CheckBox("Check for new versions")
+        self.updates.setChecked(updates.enabled())
+        self.updates.clicked.connect(backend.set_update_check)
+        row.controls.addWidget(self.updates)
+        self.box.addStretch()
+
+    def refresh(self, _snap: Snapshot) -> None:
+        pass
 
 
 class PairDialog(QDialog):
@@ -614,7 +628,8 @@ class MainWindow(QMainWindow):
         self.setup = SetupPage(backend)
         self.shared = SharedPage(backend)
         self.service = ServicePage(backend)
-        for page in (self.empty, self.setup, self.shared, self.service):
+        self.app_page = AppPage(backend)
+        for page in (self.empty, self.setup, self.shared, self.service, self.app_page):
             self.stack.addWidget(page)
         main = QVBoxLayout()
         main.setSpacing(0)
@@ -634,12 +649,12 @@ class MainWindow(QMainWindow):
         self._skipped = ""   # a new version the user said "Not now" to
         backend.updated.connect(self.refresh)
         backend.message.connect(self._message)
-        self.service.appearance.activated.connect(self._choose_appearance)
+        self.app_page.appearance.activated.connect(self._choose_appearance)
         backend.refresh()
 
     def _choose_appearance(self, index: int) -> None:
         try:
-            self.theme.choose(self.service.appearance.itemData(index))
+            self.theme.choose(self.app_page.appearance.itemData(index))
         except OSError as exc:
             self._message(f"Couldn't save that: {exc}", True)
 
@@ -681,10 +696,10 @@ class MainWindow(QMainWindow):
     # Sidebar ------------------------------------------------------------
 
     def _fill_list(self, snap: Snapshot) -> None:
-        """Keys are MACs ("LEFT+RIGHT" for a pair), or "empty" / "shared" / "service"."""
+        """Keys are MACs ("LEFT+RIGHT" for a pair), or "empty" / "shared" / "service" / "app"."""
         items = [(c.mac, f"{c.name}\n{status_text(c, snap.running)}") for c in snap.controllers]
         items = items or [("empty", "No controllers yet")]
-        items += [("shared", "All controllers"), ("service", "Service")]
+        items += [("shared", "All controllers"), ("service", "Service"), ("app", "App")]
         if items == self._items:
             return
         if [k for k, _ in items] == [k for k, _ in self._items]:
@@ -721,7 +736,8 @@ class MainWindow(QMainWindow):
 
     def _show_page(self, snap: Snapshot) -> None:
         key = self.key()
-        page = {"empty": self.empty, "shared": self.shared, "service": self.service}.get(key)
+        page = {"empty": self.empty, "shared": self.shared, "service": self.service,
+                "app": self.app_page}.get(key)
         controller = next((c for c in snap.controllers if c.mac == key), None)
         if controller is not None:
             page = self.pages.get(key)
@@ -731,9 +747,9 @@ class MainWindow(QMainWindow):
                 page = self.pages[key] = ControllerPage(self.backend, controller)
                 self.stack.addWidget(page)
             page.refresh(controller, snap)
-        elif key in ("shared", "service"):
+        elif key in ("shared", "service", "app"):
             page.refresh(snap)
-        if self.needs_setup and key != "service":
+        if self.needs_setup and key not in ("service", "app"):
             page = self.setup
             page.refresh()
         if page is not None:

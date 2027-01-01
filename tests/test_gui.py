@@ -12,6 +12,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from gui import backend as gui_backend, installer
@@ -199,7 +200,14 @@ def test_appearance(app, window, monkeypatch, tmp_path):
     from gui import appearance, prefs, theme
     monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
     window_color = lambda: app.palette().color(theme.Role.Window)  # noqa: E731
-    box = window.service.appearance
+    box = window.app_page.appearance
+    keys = [window.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(window.list.count())]
+    assert keys[-2:] == ["service", "app"]
+    window.list.setCurrentRow(keys.index("app"))
+    assert window.stack.currentWidget() is window.app_page
+    monkeypatch.setattr(type(window), "needs_setup", property(lambda self: True))
+    window._show_page(window.backend.now)   # still shown before setup
+    assert window.stack.currentWidget() is window.app_page
     assert appearance.mode() == "system"   # nothing chosen yet
     for name, colors in (("dark", theme.DARK), ("light", theme.LIGHT)):
         box.setCurrentIndex(box.findData(name))
