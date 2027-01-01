@@ -12,7 +12,9 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-from ngc import __version__, config
+from ngc import __version__
+
+from . import prefs
 
 REPO = "PiersIdk/Switch2-Linux"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"   # never a pre-release
@@ -62,19 +64,9 @@ def latest() -> str:
     return tag.lstrip("v") if isinstance(tag, str) and newer(tag) else ""
 
 
-# Whether to look at all, in its own file: config.json is the service's.
-
-def _file() -> Path:
-    return config.CONFIG_DIR / "app.json"
-
-
 def enabled() -> bool:
-    try:
-        return json.loads(_file().read_text()).get("check_for_updates") is not False
-    except (OSError, ValueError, AttributeError):
-        return True
+    return prefs.get("check_for_updates") is not False
 
 
 def set_enabled(on: bool) -> None:
-    _file().parent.mkdir(parents=True, exist_ok=True)
-    _file().write_text(json.dumps({"check_for_updates": on}) + "\n")
+    prefs.put("check_for_updates", on)

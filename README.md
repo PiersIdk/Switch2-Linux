@@ -58,7 +58,8 @@ after 5 minutes without a button press, which you can change.
 
 The app has a page for each controller, with its settings, a live view of its
 sticks, and a button that measures them and sets the deadzones for you. Changes
-apply straight away.
+apply straight away. **Appearance** on the Service page switches between light,
+dark, and matching your desktop.
 
 ## Steam games
 
@@ -300,8 +301,9 @@ Headset audio also needs libopus. To update, run `git pull`, repeat the
   way. Close Steam and try again. If that helps, untick **Let Steam scan for
   Bluetooth controllers** on the Service page (shown if Steam has saved that setting).
 - **Motion throws or aiming only register as a shake:** turn the headset mic off.
-- **The window isn't see-through on KDE:** with the Better Blur DX effect, add
-  `switch2-controllers` to its window class list and reopen the app.
+- **The window isn't see-through on KDE:** set **Appearance** to **Match system**.
+  With the Better Blur DX effect, add `switch2-controllers` to its window class
+  list and reopen the app.
 - **Reporting a problem:** include the log from the Service page.
 
 ## Development

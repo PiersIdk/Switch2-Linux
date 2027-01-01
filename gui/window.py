@@ -17,7 +17,7 @@ from ngc import __version__
 from ngc.back_buttons import ASSIGNABLE, BACK_BUTTONS
 from ngc.config import Config
 
-from . import installer, updates
+from . import appearance, installer, updates
 from .backend import GAMECUBE, JOYCON_L, JOYCON_PAIR, JOYCON_R, PRO2, Backend, Controller, Snapshot
 from .sticks import StickPreview
 from .theme import Glass
@@ -396,6 +396,13 @@ class ServicePage(Page):
         self.copy = QPushButton("Copy launch option")
         self.copy.clicked.connect(self._copy_option)
         self.game_row.controls.addWidget(self.copy)
+        row = card.add(Row("Appearance", "Match system follows your desktop's light or dark setting."))
+        self.appearance = QComboBox()
+        self.appearance.setAccessibleName("Appearance")
+        for key, name in appearance.MODES.items():
+            self.appearance.addItem(name, key)
+        self.appearance.setCurrentIndex(self.appearance.findData(appearance.mode()))
+        row.controls.addWidget(self.appearance)
         row = card.add(Row(
             "Check for new versions",
             f"Asks GitHub once a day while the app is open. This is version {__version__}."))
@@ -557,18 +564,20 @@ class PairDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, backend: Backend, glass: Optional[Glass] = None) -> None:
+    def __init__(self, backend: Backend) -> None:
         super().__init__()
         self.backend = backend
-        self._glass = glass
+        self._glass: Optional[Glass] = None
         self.setWindowTitle("Switch 2 Controllers")
         self.resize(940, 680)
         self.setMinimumSize(QSize(760, 480))
-        style = STYLE
-        if glass is not None:
+        self.theme = appearance.Appearance(QApplication.instance())
+        if self.theme.can_glass:
+            # Only possible before the window is shown; a solid background is
+            # painted instead whenever the see-through colours aren't used.
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-            style += "#card, #banner { background: rgba(%d, %d, %d, %d); }" % glass.card.getRgb()
-        self.setStyleSheet(style)
+        self.theme.changed.connect(self._set_colors)
+        self.theme.apply()
 
         self.add = QPushButton("Add controller…")
         self.add.clicked.connect(self._pair)
@@ -625,15 +634,33 @@ class MainWindow(QMainWindow):
         self._skipped = ""   # a new version the user said "Not now" to
         backend.updated.connect(self.refresh)
         backend.message.connect(self._message)
+        self.service.appearance.activated.connect(self._choose_appearance)
         backend.refresh()
 
+    def _choose_appearance(self, index: int) -> None:
+        try:
+            self.theme.choose(self.service.appearance.itemData(index))
+        except OSError as exc:
+            self._message(f"Couldn't save that: {exc}", True)
+
+    def _set_colors(self, _palette, glass: Optional[Glass]) -> None:
+        if not self.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+            glass = None   # a see-through scheme chosen after the window opened
+        self._glass = glass
+        style = STYLE
+        if glass is not None:
+            style += "#card, #banner { background: rgba(%d, %d, %d, %d); }" % glass.card.getRgb()
+        self.setStyleSheet("")   # so palette() in the style is looked up again
+        self.setStyleSheet(style)
+        self.update()
+
     def paintEvent(self, event) -> None:
-        if self._glass is None:
+        if not self.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
             super().paintEvent(event)
             return
         p = QPainter(self)
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        p.fillRect(event.rect(), self._glass.window)
+        p.fillRect(event.rect(), self._glass.window if self._glass else self.palette().window())
 
     @property
     def needs_setup(self) -> bool:

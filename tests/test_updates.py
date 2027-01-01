@@ -77,3 +77,14 @@ def test_banner(monkeypatch, app, window):  # noqa: F811
     assert len(looked) == 1  # off: GitHub isn't asked
     box.click()
     assert U.enabled() and _until(app, lambda: window.backend.new_version == "99.0.0")
+
+
+def test_app_settings_keep_each_other(tmp_path):
+    from gui import prefs
+    prefs.put("appearance", "dark")
+    U.set_enabled(False)
+    assert prefs.get("appearance") == "dark" and not U.enabled()
+    prefs.put("appearance", "light")
+    assert not U.enabled()
+    (config.CONFIG_DIR / "app.json").write_text("[broken")
+    assert prefs.get("appearance") is None and U.enabled()

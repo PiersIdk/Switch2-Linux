@@ -193,3 +193,47 @@ def test_setup_button(app, monkeypatch, tmp_path, request):
     now["status"] = installer.Status("update", "/x", True)
     window.backend._poll_service()
     assert _until(app, lambda: window.banner_button.text() == "Update")
+
+
+def test_appearance(app, window, monkeypatch, tmp_path):
+    from gui import appearance, prefs, theme
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    window_color = lambda: app.palette().color(theme.Role.Window)  # noqa: E731
+    box = window.service.appearance
+    assert appearance.mode() == "system"   # nothing chosen yet
+    for name, colors in (("dark", theme.DARK), ("light", theme.LIGHT)):
+        box.setCurrentIndex(box.findData(name))
+        box.activated.emit(box.currentIndex())
+        assert window_color() == theme.QColor(colors[theme.Role.Window]) and prefs.get("appearance") == name
+        assert window.palette().color(theme.Role.Window) == window_color()   # the open window too
+    # Following the desktop, including when it changes while the app is open.
+    monkeypatch.setattr(appearance, "system_dark", lambda: True)
+    box.setCurrentIndex(box.findData("system"))
+    box.activated.emit(box.currentIndex())
+    assert theme.is_dark(app.palette())
+    monkeypatch.setattr(appearance, "system_dark", lambda: False)
+    window.theme._system_changed()
+    assert not theme.is_dark(app.palette())
+    # Kept for next time.
+    prefs.put("appearance", "dark")
+    assert appearance.Appearance(app).current()[0].color(theme.Role.Window) == theme.QColor(theme.DARK[theme.Role.Window])
+
+
+def test_follows_kde_theme_changes(app, monkeypatch, tmp_path):
+    from gui import appearance, theme
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path / "nso-gc")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    scheme = "[Colors:%s]\nBackgroundNormal=%s\nForegroundNormal=%s\n"
+
+    def save(back, text):   # replaced, as KDE does
+        (tmp_path / "new").write_text("".join(scheme % (g, back, text)
+                                              for g in ("Window", "View", "Button")))
+        (tmp_path / "new").replace(tmp_path / "kdeglobals")
+
+    save("239,240,241", "35,38,41")
+    watcher = appearance.Appearance(app)
+    watcher.apply()
+    assert app.palette().color(theme.Role.Window) == theme.QColor(239, 240, 241)
+    save("32,35,38", "252,252,252")
+    assert _until(app, lambda: app.palette().color(theme.Role.Window) == theme.QColor(32, 35, 38))

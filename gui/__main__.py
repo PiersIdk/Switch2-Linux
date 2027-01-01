@@ -16,10 +16,8 @@ def main() -> int:
     app.setDesktopFileName(theme.APP_ID)
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.svg"))))
     app.setStyle("Fusion")  # the same everywhere; follows the light / dark palette
-    palette, glass = theme.pick(app.palette())
-    app.setPalette(palette)
     backend = Backend()
-    window = MainWindow(backend, glass)
+    window = MainWindow(backend)
     window.show()
     backend.check_updates()
     code = app.exec()
